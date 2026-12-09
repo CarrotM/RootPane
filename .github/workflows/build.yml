@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_mac:
+        description: 'Собрать macOS (нужен доступный macOS-раннер)'
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -23,14 +28,8 @@ jobs:
           - os: ubuntu-22.04
             target: linux
             cmd: npx electron-builder --linux AppImage deb --x64 --publish never
-          - os: macos-14
-            target: mac
-            cmd: npx electron-builder --mac dmg zip --x64 --arm64 --publish never
 
     runs-on: ${{ matrix.os }}
-    # macOS-раннеры могут быть недоступны на бесплатном плане (job отменяется сразу);
-    # не блокируем из-за этого релиз Windows/Linux — dmg собирается отдельно по docs/PLATFORMS.md
-    continue-on-error: ${{ matrix.target == 'mac' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -63,7 +62,6 @@ jobs:
       - name: Package
         run: ${{ matrix.cmd }}
         env:
-          # подпись не настроена: сборки без сертификатов, macOS — ad-hoc
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: Windows portable zip
@@ -81,11 +79,42 @@ jobs:
           retention-days: 14
           path: |
             release/*.exe
-            release/*.dmg
             release/*.zip
             release/*.AppImage
             release/*.deb
             release/latest*.yml
+
+  build-mac:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_mac
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Build renderer
+        run: npm run build
+
+      - name: Package dmg + zip
+        run: npx electron-builder --mac dmg zip --x64 --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rootpane-mac
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            release/*.dmg
+            release/*.zip
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
