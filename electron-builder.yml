@@ -54,6 +54,10 @@ mac:
   artifactName: RootPane-${version}-${arch}.${ext}
   hardenedRuntime: false
   gatekeeperAssess: false
+  extendInfo:
+    # macOS 15+ спрашивает разрешение на доступ к локальной сети; без этого ключа
+    # подключения к 192.168.x.x падают с EHOSTUNREACH
+    NSLocalNetworkUsageDescription: RootPane подключается к SSH/SFTP-серверам в вашей локальной сети.
   darkModeSupport: true
 
 dmg:

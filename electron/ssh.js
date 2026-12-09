@@ -132,7 +132,11 @@ async function connect(connInput, opts = {}) {
   const hint = /privateKey|Cannot parse/i.test(lastErr && lastErr.message || '')
     ? ' Не удалось прочитать приватный ключ.'
     : '';
-  throw new Error('Не удалось подключиться к ' + conn.host + ': ' + (lastErr ? lastErr.message : 'unknown') + hint);
+  let netHint = '';
+  if (process.platform === 'darwin' && /EHOSTUNREACH|ENETUNREACH|EHOSTDOWN/i.test(lastErr && lastErr.message || '')) {
+    netHint = ' Проверьте: Системные настройки → Конфиденциальность и безопасность → Локальная сеть → включите RootPane, и маршрут до подсети (VPN может забирать 192.168.x.x).';
+  }
+  throw new Error('Не удалось подключиться к ' + conn.host + ': ' + (lastErr ? lastErr.message : 'unknown') + hint + netHint);
 }
 
 async function sftpConnect(connInput) {
