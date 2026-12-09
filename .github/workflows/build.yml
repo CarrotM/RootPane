@@ -28,6 +28,9 @@ jobs:
             cmd: npx electron-builder --mac dmg zip --x64 --arm64 --publish never
 
     runs-on: ${{ matrix.os }}
+    # macOS-раннеры могут быть недоступны на бесплатном плане (job отменяется сразу);
+    # не блокируем из-за этого релиз Windows/Linux — dmg собирается отдельно по docs/PLATFORMS.md
+    continue-on-error: ${{ matrix.target == 'mac' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,6 +65,13 @@ jobs:
         env:
           # подпись не настроена: сборки без сертификатов, macOS — ad-hoc
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Windows portable zip
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          7z a -tzip -mx=5 "release/RootPane-portable-$v.zip" "./release/win-unpacked/*"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
