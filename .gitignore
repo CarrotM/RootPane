@@ -1,0 +1,17 @@
+node_modules/
+dist/
+release/
+build/*
+!build/icon.png
+!build/icon.ico
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+test-profile/
+test/sftp-root/
+.demo/
+*.local
+.env
+.env.*
+config.backup-*.json

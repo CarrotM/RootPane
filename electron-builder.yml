@@ -1,0 +1,99 @@
+appId: dev.rootpane.app
+productName: RootPane
+copyright: Copyright © 2026 RootPane
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+  - node_modules/prettier/**/*
+  - node_modules/@prettier/**/*
+  - node_modules/mammoth/**/*
+  - node_modules/xlsx/**/*
+  - node_modules/jszip/**/*
+  - "!**/*.map"
+  - "!node_modules/cpu-features/**"
+extraResources:
+  - from: node_modules/occt-import-js/dist/occt-import-js.wasm
+    to: occt/occt-import-js.wasm
+  - from: resources/7zip
+    to: 7zip
+    filter:
+      - "**/*"
+asar: true
+npmRebuild: false
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: RootPane-Setup-${version}.${ext}
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: RootPane
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  deleteAppDataOnUninstall: false
+  runAfterFinish: false
+
+mac:
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+  icon: build/icon.png
+  category: public.app-category.utilities
+  artifactName: RootPane-${version}-${arch}.${ext}
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  darkModeSupport: true
+
+dmg:
+  title: RootPane ${version}
+  window:
+    width: 540
+    height: 380
+
+linux:
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+  icon: build/icon.png
+  category: Utility;FileManager
+  maintainer: RootPane <rootpane@example.com>
+  vendor: RootPane
+  synopsis: Двухпанельный файловый менеджер с SFTP, SSH и архивами
+  description: >
+    RootPane — двухпанельный файловый менеджер с вкладками, SFTP/SSH-терминалом,
+    поддержкой архивов 7-Zip, предпросмотром Office/STL/STEP и локальным терминалом.
+  artifactName: RootPane-${version}-${arch}.${ext}
+  desktop:
+    entry:
+      Name: RootPane
+      Comment: Двухпанельный файловый менеджер
+      Categories: Utility;FileManager;
+      Keywords: file;manager;ftp;sftp;ssh;archive;
+
+deb:
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+  recommends:
+    - p7zip-full

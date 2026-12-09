@@ -1,0 +1,256 @@
+import React, { useMemo, useState } from 'react';
+import { Modal, Field } from './ui';
+import { Icon } from '../lib/icons';
+import { api, errText } from '../api';
+import { Bookmark, Connection, Template } from '../types';
+import { ACTIONS, currentKeys, formatSpec } from '../lib/keys';
+
+/* ---------------------------------- bookmark ---------------------------------- */
+export function BookmarkDialog({
+  initial,
+  current,
+  other,
+  groups = [],
+  onSave,
+  onClose
+}: {
+  groups?: { id: string; name: string }[];
+  initial?: Bookmark | null;
+  current: { kind: 'local' | 'sftp'; uri: string; connId?: string; path?: string; label: string };
+  other?: { kind: 'local' | 'sftp'; uri: string; connId?: string; path?: string; label: string };
+  onSave: (bm: Partial<Bookmark>) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(initial?.name || current.label || '');
+  const [asGroup, setAsGroup] = useState(initial?.kind === 'group');
+  const [groupId, setGroupId] = useState(initial?.groupId || '');
+  return (
+    <Modal
+      title={initial ? 'Закладка' : 'Добавить в избранное'}
+      icon="star"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>Отмена</button>
+          <button className="btn primary" disabled={!name.trim()} onClick={() => onSave({
+            name: name.trim(),
+            kind: asGroup ? 'group' : (current.kind === 'sftp' ? 'sftp' : 'local'),
+            uri: asGroup ? '' : current.uri,
+            connId: asGroup ? '' : current.connId,
+            path: asGroup ? '' : current.path,
+            groupId: groupId || '',
+            panes: asGroup && other ? [
+              { kind: current.kind, uri: current.uri, connId: current.connId, path: current.path },
+              { kind: other.kind, uri: other.uri, connId: other.connId, path: other.path }
+            ] : null
+          })}>
+            <Icon name="save" size={14} />Сохранить
+          </button>
+        </>
+      }
+    >
+      <Field label="Название" hint="Как вы будете узнавать это место в списке">
+        <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Продакшн /var/www" />
+      </Field>
+      {groups.length > 0 && (
+        <Field label="Группа" hint="Папка в списке избранного">
+          <select className="input" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+            <option value="">— без группы —</option>
+            {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+        </Field>
+      )}
+      {!initial && (
+        <div className="field">
+          <label>Что сохранить</label>
+          <div className="segmented" style={{ width: '100%' }}>
+            <button className={!asGroup ? 'active' : ''} onClick={() => setAsGroup(false)} style={{ flex: 1 }}>
+              <Icon name="folder" size={13} />Текущая папка
+            </button>
+            <button className={asGroup ? 'active' : ''} onClick={() => setAsGroup(true)} style={{ flex: 1 }} disabled={!other}>
+              <Icon name="group" size={13} />Обе панели
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="field">
+        <label>Состав</label>
+        <div className="list-box">
+          <div className="lb-item"><Icon name="folder" size={13} /><span className="grow">{current.label}</span><span className="sub">{current.kind}</span></div>
+          {(asGroup || initial?.kind === 'group') && other && (
+            <div className="lb-item"><Icon name="folder" size={13} /><span className="grow">{other.label}</span><span className="sub">{other.kind}</span></div>
+          )}
+        </div>
+      </div>
+      {!initial && <div className="field-hint">Для SFTP сохраняется сервер и каталог — при открытии сессия поднимется автоматически.</div>}
+    </Modal>
+  );
+}
+
+/* ---------------------------------- sudo ---------------------------------- */
+export function SudoDialog({ host, onSubmit, onClose }: { host: string; onSubmit: (password: string) => void; onClose: () => void }) {
+  const [pass, setPass] = useState('');
+  return (
+    <Modal
+      title="Режим sudo"
+      icon="shieldkey"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>Отмена</button>
+          <button className="btn primary" onClick={() => onSubmit(pass)}><Icon name="lock" size={14} />Включить sudo</button>
+        </>
+      }
+    >
+      <div className="field-hint" style={{ marginBottom: 12 }}>
+        Пароль используется только для sudo-команд на сервере <b>{host}</b> и хранится в памяти до закрытия сессии.
+        Операции записи, удаления и переименования пойдут через <span className="mono">sudo</span>.
+      </div>
+      <Field label="Пароль пользователя">
+        <input className="input" type="password" autoFocus value={pass} onChange={(e) => setPass(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onSubmit(pass); }} />
+      </Field>
+    </Modal>
+  );
+}
+
+/* ---------------------------------- profile templates ---------------------------------- */
+export function ProfileTemplatesDialog({
+  connection,
+  settings,
+  onClose
+}: {
+  connection: Connection;
+  settings: any;
+  onClose: () => void;
+}) {
+  const [templates, setTemplates] = useState<Template[]>(connection.templates || []);
+  const [q, setQ] = useState('');
+  const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean }>({ name: '', command: '', autoSend: true });
+  const [err, setErr] = useState('');
+
+  const list = templates.filter((t) => !q.trim() || (t.name + ' ' + t.command).toLowerCase().includes(q.trim().toLowerCase()));
+
+  const save = async () => {
+    if (!draft.command.trim()) return;
+    try {
+      const t: Template = { id: draft.id || 't_' + Date.now().toString(36), name: draft.name.trim() || draft.command.slice(0, 30), command: draft.command.trim(), autoSend: draft.autoSend };
+      const saved = await api.template.save(t, { connectionId: connection.id });
+      setTemplates((prev) => [...prev.filter((x) => x.id !== saved.id), saved]);
+      setDraft({ name: '', command: '', autoSend: true });
+      setErr('');
+    } catch (e) { setErr(errText(e)); }
+  };
+
+  return (
+    <Modal
+      title={'Шаблоны · ' + (connection.name || connection.host)}
+      icon="sparkles"
+      width={760}
+      onClose={onClose}
+      footer={<><span className="hint">Общие шаблоны добавляются автоматически из Настроек → Шаблоны</span><button className="btn primary" onClick={onClose}>Готово</button></>}
+    >
+      <div className="flex" style={{ marginBottom: 8 }}>
+        <input className="input" placeholder="Поиск шаблона…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1 }} />
+        <span className="badge">{templates.length} в профиле · {(settings.templates || []).length} общих</span>
+      </div>
+      <div className="list-box" style={{ maxHeight: 260, marginBottom: 12 }}>
+        {list.length === 0 && <div className="lb-item"><span className="sub">Шаблонов нет</span></div>}
+        {list.map((t) => (
+          <div className="lb-item" key={t.id}>
+            <span className={'tpl-mode ' + (t.autoSend !== false ? 'auto' : 'insert')}><Icon name={t.autoSend !== false ? 'play' : 'edit'} size={10} /></span>
+            <span className="grow"><b style={{ fontWeight: 550 }}>{t.name}</b><span className="sub" style={{ marginLeft: 8 }}>{t.command}</span></span>
+            <button className="icon-btn sm" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false })}><Icon name="edit" size={12} /></button>
+            <button className="icon-btn sm danger" onClick={async () => {
+              await api.template.remove(t.id, { connectionId: connection.id });
+              setTemplates((prev) => prev.filter((x) => x.id !== t.id));
+            }}><Icon name="trash" size={12} /></button>
+          </div>
+        ))}
+      </div>
+      <div className="grid3">
+        <Field label="Название"><input className="input" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Миграции" /></Field>
+        <Field label="Команда"><input className="input mono" value={draft.command} onChange={(e) => setDraft({ ...draft, command: e.target.value })} placeholder="php artisan migrate --force" /></Field>
+        <Field label="Режим">
+          <select className="input" value={draft.autoSend ? 'auto' : 'insert'} onChange={(e) => setDraft({ ...draft, autoSend: e.target.value === 'auto' })}>
+            <option value="auto">Автоотправка</option>
+            <option value="insert">Вставить в строку</option>
+          </select>
+        </Field>
+      </div>
+      {err && <div className="field-error">{err}</div>}
+      <div className="flex">
+        <button className="btn primary" onClick={save}><Icon name={draft.id ? 'save' : 'plus'} size={13} />{draft.id ? 'Сохранить' : 'Добавить'}</button>
+        {draft.id && <button className="btn" onClick={() => setDraft({ name: '', command: '', autoSend: true })}>Отмена</button>}
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------------------------------- help ---------------------------------- */
+export function HelpDialog({ settings, onClose }: { settings: any; onClose: () => void }) {
+  const keys = currentKeys(settings.keys);
+  const groups = useMemo(() => {
+    const g: Record<string, typeof ACTIONS> = {};
+    for (const a of ACTIONS) { g[a.group] = g[a.group] || []; g[a.group].push(a); }
+    return g;
+  }, []);
+  const tips = [
+    ['Печать с клавиатуры', 'быстрый фильтр текущей папки, Backspace стирает'],
+    ['Shift + клик / Shift + ↑↓', 'диапазон выделения'],
+    ['Ctrl + клик', 'добавить/убрать файл из выделения'],
+    ['Insert / Space', 'выделить и перейти вниз'],
+    ['Enter', 'подтвердить любой диалог'],
+    ['Двойной клик по пути', 'ручной ввод пути'],
+    ['В SFTP-панели', 'cd /путь — переход, остальные команды выполняются в текущем каталоге'],
+    ['Вкладки', 'Ctrl+1…9 — переключение вкладок панели; в терминале — переключение сессий'],
+    ['В терминале', 'Tab — дополнение пути, F1 — подсказки команд, Shift+Tab — сменить панель']
+  ];
+  return (
+    <Modal title="Горячие клавиши" icon="book" width={760} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Понятно</button>}>
+      <div className="help-grid">
+        {Object.entries(groups).map(([group, list]) => (
+          <div key={group}>
+            <div className="section-title" style={{ marginTop: 0 }}>{group}</div>
+            {list.map((a) => (
+              <div className="help-row" key={a.id}>
+                <span>{a.label}</span>
+                <kbd className="key">{formatSpec(keys[a.id]).replace(/\+/g, ' + ')}</kbd>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="section-title">Приёмы</div>
+      <div className="help-grid">
+        {tips.map(([k, v]) => (
+          <div className="help-tip" key={k}><b>{k}</b><span>{v}</span></div>
+        ))}
+      </div>
+      <div className="field-hint" style={{ marginTop: 10 }}>Все комбинации можно изменить: Настройки → Клавиши.</div>
+    </Modal>
+  );
+}
+
+
+export function GroupDialog({ onSave, onClose }: { onSave: (name: string) => void; onClose: () => void }) {
+  const [name, setName] = useState('');
+  return (
+    <Modal
+      title="Новая группа"
+      icon="group"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>Отмена</button>
+          <button className="btn primary" disabled={!name.trim()} onClick={() => onSave(name.trim())}>
+            <Icon name="plus" size={14} />Создать
+          </button>
+        </>
+      }
+    >
+      <Field label="Название группы" hint="например: Магазины, Серверы, Клиенты">
+        <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) onSave(name.trim()); }} placeholder="Магазины" />
+      </Field>
+    </Modal>
+  );
+}

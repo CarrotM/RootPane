@@ -1,0 +1,165 @@
+import React, { useEffect, useRef } from 'react';
+import { Icon } from '../lib/icons';
+
+export function Modal({
+  title,
+  icon = 'info',
+  width,
+  onClose,
+  children,
+  footer,
+  headExtra
+}: {
+  title: React.ReactNode;
+  icon?: string;
+  width?: number;
+  onClose: () => void;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  headExtra?: React.ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); onClose(); return; }
+      if (e.key === 'Enter') {
+        if ((window as any).__keyCapture) return;
+        const t = e.target as HTMLElement;
+        if (t && (t.tagName === 'TEXTAREA' || t.isContentEditable || (t as HTMLButtonElement).type === 'submit')) return;
+        if ((t as HTMLButtonElement).tagName === 'BUTTON') return;
+        const backdrops = document.querySelectorAll('.modal-backdrop');
+        const top = backdrops[backdrops.length - 1] as HTMLElement | undefined;
+        const primary = top?.querySelector('.modal-foot .btn.primary:not(:disabled)') as HTMLElement | null;
+        if (primary) { e.preventDefault(); e.stopPropagation(); primary.click(); }
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={'modal' + (width ? ' wide' : '')} style={width ? { width } : undefined} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div className="mtitle"><Icon name={icon} size={17} />{title}</div>
+          {headExtra}
+          <button className="icon-btn" onClick={onClose}><Icon name="x" size={15} /></button>
+        </div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+export function Field({ label, children, hint, error }: { label: string; children: React.ReactNode; hint?: string; error?: string }) {
+  return (
+    <div className="field">
+      <label>{label}</label>
+      {children}
+      {hint && !error && <div className="field-hint">{hint}</div>}
+      {error && <div className="field-error">{error}</div>}
+    </div>
+  );
+}
+
+export type Toast = { id: number; type: 'ok' | 'error' | 'info' | 'warn'; title?: string; text: string };
+
+export function Toasts({ toasts, onClose }: { toasts: Toast[]; onClose: (id: number) => void }) {
+  const icons = { ok: 'check', error: 'warning', info: 'info', warn: 'warning' };
+  return (
+    <div className="toasts">
+      {toasts.map((t) => (
+        <div key={t.id} className={'toast ' + t.type} onClick={() => onClose(t.id)}>
+          <span className="t-ico"><Icon name={icons[t.type]} size={15} /></span>
+          <div className="t-body">
+            {t.title && <div className="t-title">{t.title}</div>}
+            <div>{t.text}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export type CtxItem = { label?: string; icon?: string; key?: string; action?: () => void; danger?: boolean; sep?: boolean; disabled?: boolean };
+
+export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: CtxItem[]; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = React.useState({ x, y });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const nx = Math.min(x, window.innerWidth - r.width - 8);
+    const ny = Math.min(y, window.innerHeight - r.height - 8);
+    setPos({ x: nx, y: ny });
+  }, [x, y]);
+  useEffect(() => {
+    const close = () => onClose();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey); };
+  }, [onClose]);
+  return (
+    <div className="ctxmenu" ref={ref} style={{ left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>
+      {items.map((it, i) => {
+        if (it.sep) return <div className="ctx-sep" key={i} />;
+        if (!it.action) return <div className="ctx-label" key={i}>{it.label}</div>;
+        return (
+          <div
+            key={i}
+            className={'ctx-item' + (it.danger ? ' danger' : '')}
+            style={it.disabled ? { opacity: 0.4, pointerEvents: 'none' } : undefined}
+            onClick={() => { it.action?.(); onClose(); }}
+          >
+            {it.icon && <Icon name={it.icon} size={14} />}
+            <span>{it.label}</span>
+            {it.key && <span className="k">{it.key}</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ProgressOverlay({
+  name,
+  bytes,
+  totalBytes,
+  files,
+  filesTotal,
+  onCancel,
+  title
+}: {
+  name: string;
+  bytes: number;
+  totalBytes: number;
+  files: number;
+  filesTotal: number;
+  onCancel?: () => void;
+  title: string;
+}) {
+  const pct = totalBytes > 0 ? Math.min(100, Math.round((bytes / totalBytes) * 100)) : 0;
+  const fmt = (n: number) => {
+    const u = ['Б', 'КБ', 'МБ', 'ГБ'];
+    let i = 0; let v = n;
+    while (v >= 1024 && i < 3) { v /= 1024; i++; }
+    return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
+  };
+  return (
+    <div className="overlay-progress">
+      <div className="row1">
+        <div className="spinner" />
+        <strong style={{ fontWeight: 600 }}>{title}</strong>
+        <span className="nm">{name}</span>
+        <button className="btn sm ghost" onClick={onCancel}><Icon name="x" size={13} />Отмена</button>
+      </div>
+      <div className="progress-bar"><div style={{ width: pct + '%' }} /></div>
+      <div className="row2">
+        <span>{pct}%</span>
+        <span>{fmt(bytes)} / {fmt(totalBytes)}</span>
+        <span>{files} / {filesTotal} файлов</span>
+      </div>
+    </div>
+  );
+}
