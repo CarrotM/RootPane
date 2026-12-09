@@ -237,6 +237,24 @@ CI (`.github/workflows/build.yml`) собирает все три ОС; тег `
 Все платформы поддерживаются одновременно: платформенные ветки живут только в
 `electron/platform.js`, конфиг обратно совместим, версии артефактов синхронны.
 
+
+## Версии и релизы
+
+Версия живёт в `package.json` и поднимается при каждом обновлении:
+
+```bash
+npm run release:patch   # 1.1.0 → 1.1.1 + сборка установщика
+npm run release:minor   # 1.1.0 → 1.2.0 + сборка установщика
+```
+
+Релиз: закоммитить, поставить тег и запушить — GitHub Actions соберёт Windows/macOS/Linux
+и опубликует файлы в Release.
+
+```bash
+git add -A && git commit -m "release: 1.1.1"
+git tag v1.1.1 && git push origin main --tags
+```
+
 ## Разработка
 
 ```bash
