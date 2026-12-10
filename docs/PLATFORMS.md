@@ -87,3 +87,35 @@ CI собирает всё сразу: `.github/workflows/build.yml` (матри
   (`%APPDATA%\RootPane`, `~/Library/Application Support/RootPane`) читается всеми версиями;
   новые поля добавляются с дефолтами, старые не удаляются.
 - Минимальные версии ОС фиксированы в этой таблице; при их повышении — major-версия.
+
+## macOS: подпись и доступ к локальной сети
+
+Сборка без Developer ID подписывается ad-hoc хуком `scripts/after-sign.js` (electron-builder
+вызывает его после упаковки). Это нужно, чтобы CFBundleIdentifier в подписи совпадал с
+`dev.rootpane.app`: иначе macOS не создаёт запись разрешения «Локальная сеть», и SSH/SFTP
+к адресам вида `192.168.x.x` падают с `EHOSTUNREACH`.
+
+Чистая переустановка:
+
+```bash
+npm run dist:mac
+bash scripts/install-mac.sh release/mac-arm64/RootPane.app
+```
+
+Скрипт закрывает приложение, удаляет старую копию, копирует бандл в /Applications,
+снимает quarantine, подписывает с нужным идентификатором, сбрасывает TCC и запускает.
+
+Если ad-hoc подписи недостаточно (macOS 15+ иногда требует стабильную подпись),
+создайте самоподписанный сертификат:
+
+1. Keychain Access → Certificate Assistant → Create a Certificate…
+2. Name: `RootPane Dev`, Identity Type: **Self Signed Root**, Certificate Type: **Code Signing**.
+3. Сертификат → Trust → Always Trust.
+4. Переустановка с ним:
+
+```bash
+ROOTPANE_SIGN_ID="RootPane Dev" bash scripts/install-mac.sh release/mac-arm64/RootPane.app
+```
+
+Для распространения нужен Developer ID Application (Apple Developer Program);
+тогда `CSC_LINK`/`CSC_NAME` и хук ad-hoc не применяется.
