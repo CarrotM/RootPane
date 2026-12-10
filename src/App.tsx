@@ -1102,23 +1102,25 @@ export default function App() {
       const target = e.target as HTMLElement;
       const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
       if (dialogRef.current || overlayRef.current) return;
+      const el = target as HTMLElement | null;
+      const inTerminal = !!(el && typeof el.closest === 'function' && el.closest('.dock, .xterm'));
+      // в терминале не считаем сортировку/фильтр панели на каждое нажатие — это главный тормоз ввода
+      if (inTerminal) {
+        if (e.key === 'Tab' && !e.shiftKey) return; // обычный Tab — дополнение пути
+        return;
+      }
+      if (typing) return;
       if (!panesRef.current) return;
       const paneId = activePaneRef.current;
       const tab = tabOf(paneId);
       if (!tab) return;
       const view = viewOf(paneId);
       const action = resolveAction(e, keysRef.current);
-
-      const el = target as HTMLElement | null;
-      const inTerminal = !!(el && typeof el.closest === 'function' && el.closest('.dock, .xterm'));
       if (e.key === 'Tab') {
-        // inside a terminal plain Tab is completion; Shift+Tab still switches panes
-        if (inTerminal && !e.shiftKey) return;
         e.preventDefault();
         setActivePane(paneId === 'left' ? 'right' : 'left');
         return;
       }
-      if (typing) return;
 
       if (e.key === 'Backspace' && tab.filter) { e.preventDefault(); updateTab(paneId, tab.id, { filter: tab.filter.slice(0, -1) }); return; }
       if (e.key === 'Delete' && !e.shiftKey) {
