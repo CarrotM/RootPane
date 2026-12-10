@@ -14,7 +14,7 @@ export type Entry = {
   synthetic?: boolean;
 };
 
-export type Template = { id: string; name: string; command: string; autoSend?: boolean };
+export type Template = { id: string; name: string; command: string; autoSend?: boolean; hotkey?: string };
 
 export type Bookmark = {
   groupId?: string;
@@ -107,15 +107,16 @@ export type Settings = {
     sidebarWidth: number;
   };
   editor: { fontSize: number; wordWrap: boolean; tabSize: number; autoSave: boolean; maxSizeMb: number };
-  terminal: { fontSize: number; fontFamily: string; cursorBlink: boolean };
+  terminal: { fontSize: number; fontFamily: string; cursorBlink: boolean; restore?: boolean; sessions?: any[] };
   sync: { folder: string };
   viewer: { pageSizeKb: number; csvHeader: boolean; csvDelimiter: string };
   syncthing: { enabled: boolean; url: string; apiKey: string; refreshSec: number };
+  updates?: { enabled: boolean; checkOnStart: boolean };
   connections: Connection[];
   templates: Template[];
   keys: Record<string, string>;
   bookmarks: Bookmark[];
-  connectionGroups?: { id: string; name: string }[];
+  connectionGroups?: { id: string; name: string; color?: string }[];
   lastTabs: { left: any[]; right: any[] };
   knownHostsPolicy: string;
   [k: string]: any;

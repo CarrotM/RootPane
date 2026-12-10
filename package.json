@@ -1,7 +1,7 @@
 {
   "name": "rootpane",
   "productName": "RootPane",
-  "version": "1.1.9",
+  "version": "1.2.0",
   "description": "RootPane — modern dual-pane file manager with SFTP, SSH terminal, archives and Syncthing status",
   "author": "FZ SSH",
   "license": "MIT",

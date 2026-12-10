@@ -89,6 +89,22 @@ export function ViewerOverlay({
     setMode('bigtext');
   };
 
+  const showAsText = async () => {
+    try {
+      if (size <= 2.5 * 1024 * 1024) {
+        const r = await api.fs.readText(uri, undefined, enc === 'auto' ? undefined : enc);
+        setDetected(r.encoding || '');
+        setText(r.text);
+        setMode('code');
+      } else {
+        await loadPageText(0);
+      }
+    } catch (e) {
+      setError(errText(e));
+      setMode('error');
+    }
+  };
+
   const loadCsvPage = async (offset: number) => {
     const { chunk, size: total } = await loadChunkText(offset);
     const d = settings?.viewer?.csvDelimiter && settings.viewer.csvDelimiter !== 'auto' ? settings.viewer.csvDelimiter : detectDelimiter(chunk);
@@ -115,9 +131,10 @@ export function ViewerOverlay({
         const lExt = hExt && hExt !== extOf(name) ? hExt : extOf(name);
         const lCsv = isCsv(name) || lExt === 'csv' || lExt === 'tsv';
         const lJson = ['json', 'jsonc', 'geojson'].includes(extOf(name)) || lExt === 'json';
-        const lText = isTextExt(name) || lCsv || lJson || !!hExt;
+        const lText = isTextExt(name) || lCsv || lJson || !!hExt || hint?.kind === 'text' || hint?.kind === 'code';
         if (media) {
-          const p = await api.fs.tempLocal(uri);
+          // HEIC/HEIF конвертируется в main (sips/nativeImage), остальные файлы — как есть
+          const p = await api.fs.previewImage(uri);
           if (cancelled) return;
           setMediaUrl(toFzUrl(p));
           setMode(media);
@@ -182,6 +199,23 @@ export function ViewerOverlay({
           }
           return;
         }
+        // неизвестное расширение: пробуем понять, текст ли это, и показать его
+        try {
+          const probe = await api.fs.readText(uri, 8192);
+          const sampleText = String(probe.text || '');
+          const bad = (sampleText.match(/[ --]/g) || []).length;
+          if (sampleText && bad / sampleText.length < 0.02) {
+            if (size <= 2.5 * 1024 * 1024) {
+              const full = await api.fs.readText(uri, undefined, enc === 'auto' ? undefined : enc);
+              setDetected(full.encoding || '');
+              setText(full.text);
+              setMode('code');
+            } else {
+              await loadPageText(0);
+            }
+            return;
+          }
+        } catch (_) {}
         setMode('binary');
       } catch (e) {
         if (!cancelled) { setError(errText(e)); setMode('error'); }
@@ -378,10 +412,9 @@ export function ViewerOverlay({
               alt={name}
               onError={async () => {
                 try {
-                  const r = await api.fs.readBinary(uri);
-                  const ext = name.split('.').pop()!.toLowerCase();
-                  const mime = ext === 'jpg' || ext === 'jpeg' || ext === 'jfif' ? 'image/jpeg' : ext === 'svg' ? 'image/svg+xml' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : 'image/png';
-                  setMediaUrl('data:' + mime + ';base64,' + r.base64);
+                  const p = await api.fs.previewImage(uri);
+                  if (p && toFzUrl(p) !== mediaUrl) { setMediaUrl(toFzUrl(p)); return; }
+                  setImgFailed(true);
                 } catch (_) {
                   setImgFailed(true);
                 }
@@ -392,7 +425,11 @@ export function ViewerOverlay({
             <div className="list-empty" style={{ position: 'static', margin: 'auto' }}>
               <Icon name="image" size={34} style={{ opacity: 0.25 }} />
               <div className="big">Не удалось показать изображение</div>
-              <div className="sub">Формат не поддерживается встроенным просмотрщиком — откройте внешним приложением.</div>
+              <div className="sub">Формат не поддерживается встроенным просмотрщиком.</div>
+              <div className="flex" style={{ marginTop: 10 }}>
+                <button className="btn sm" onClick={showAsText}><Icon name="code" size={13} />Показать как текст</button>
+                <button className="btn sm" onClick={() => api.fs.open(uri)}><Icon name="external" size={13} />Внешним приложением</button>
+              </div>
             </div>
           )}
           {mode === 'video' && (
@@ -458,7 +495,11 @@ export function ViewerOverlay({
             <div className="list-empty" style={{ position: 'static', margin: 'auto' }}>
               <Icon name="file" size={34} style={{ opacity: 0.25 }} />
               <div className="big">Предпросмотр недоступен</div>
-              <div className="sub">Бинарный файл {fmtSize(size)}. Откройте внешним приложением или как текст в редакторе.</div>
+              <div className="sub">Бинарный файл {fmtSize(size)}. Можно попробовать открыть его как текст.</div>
+              <div className="flex" style={{ marginTop: 10 }}>
+                <button className="btn sm" onClick={showAsText}><Icon name="code" size={13} />Показать как текст</button>
+                <button className="btn sm" onClick={() => api.fs.open(uri)}><Icon name="external" size={13} />Внешним приложением</button>
+              </div>
             </div>
           )}
 

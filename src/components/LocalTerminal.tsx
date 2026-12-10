@@ -6,6 +6,7 @@ import { Icon } from '../lib/icons';
 import { api } from '../api';
 import { suggest, Suggestion } from '../lib/suggest';
 import { TemplatesMenu, ScopedTemplate, TemplatesHandle } from './TemplatesMenu';
+import { matchSpec } from '../lib/keys';
 
 const DARK = {
   background: '#0a0d12', foreground: '#dfe5ee', cursor: '#5b9dff', cursorAccent: '#0a0d12',
@@ -53,6 +54,8 @@ export function LocalTerminal({
   const navRef = useRef(false);
   const tplRef = useRef<TemplatesHandle | null>(null);
   const actionsRef = useRef<{ run: (c: string) => void; insert: (t: string) => void } | null>(null);
+  const templatesRef = useRef<ScopedTemplate[]>(templates);
+  templatesRef.current = templates;
   const [sel, setSelState] = useState(0);
   const setSel = (n: number) => { selRef.current = n; setSelState(n); };
   const setSugList = (list: Suggestion[]) => { suggRef.current = list; setSug(list); };
@@ -144,6 +147,22 @@ export function LocalTerminal({
       if (ev.type !== 'keydown') return true;
       const swallow = () => { ev.preventDefault(); ev.stopPropagation(); };
       const items = suggRef.current;
+
+      // Ctrl+K — очистка экрана и новая строка ввода
+      if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key || '').toLowerCase() === 'k') {
+        swallow();
+        term.clear();
+        actionsRef.current?.insert('');
+        term.focus();
+        return false;
+      }
+      // хоткей быстрой команды — только когда фокус в этом терминале
+      const hk = templatesRef.current.find((t) => t && t.hotkey && matchSpec(ev, t.hotkey));
+      if (hk) {
+        swallow();
+        actionsRef.current?.run(hk.command);
+        return false;
+      }
 
       // Tab is path completion only — it must not move focus inside the app
       if (ev.key === 'Tab') {

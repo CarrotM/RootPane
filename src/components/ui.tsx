@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
+import { eventSpec, formatSpec } from '../lib/keys';
 
 export function Modal({
   title,
@@ -161,5 +162,34 @@ export function ProgressOverlay({
         <span>{files} / {filesTotal} файлов</span>
       </div>
     </div>
+  );
+}
+
+/** Ввод сочетания клавиш: клик → нажмите комбинацию; Delete/Backspace очищает. */
+export function HotkeyInput({ value, onChange, placeholder = 'хоткей' }: { value?: string; onChange: (v: string) => void; placeholder?: string }) {
+  const [capturing, setCapturing] = useState(false);
+  return (
+    <input
+      className="input mono"
+      readOnly
+      value={capturing ? 'Нажмите клавиши…' : (value ? formatSpec(value) : '')}
+      placeholder={placeholder}
+      onFocus={() => { setCapturing(true); (window as any).__keyCapture = true; }}
+      onBlur={() => { setCapturing(false); (window as any).__keyCapture = false; }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (!capturing) return;
+        e.preventDefault();
+        if (e.key === 'Escape') { setCapturing(false); (e.target as HTMLInputElement).blur(); return; }
+        if (e.key === 'Delete' || e.key === 'Backspace') { onChange(''); (e.target as HTMLInputElement).blur(); return; }
+        const MODS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGraph', 'CapsLock', 'Fn', 'Dead', 'Unidentified', 'ContextMenu']);
+        if (MODS.has(e.key) || e.repeat) return;
+        if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key === 'Enter') return;
+        onChange(eventSpec(e));
+        setCapturing(false);
+        (e.target as HTMLInputElement).blur();
+      }}
+      title="Нажмите сочетание клавиш (работает только в фокусе терминала)"
+    />
   );
 }

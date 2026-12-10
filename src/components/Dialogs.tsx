@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Field } from './ui';
+import { Modal, Field, HotkeyInput } from './ui';
 import { Icon } from '../lib/icons';
 import { api, errText } from '../api';
 import { Connection, Entry, Settings } from '../types';
@@ -645,6 +645,16 @@ export function ConnectionDialog({
               set({ templates: next });
             }}
           />
+          <div style={{ width: 104, flex: '0 0 104px' }}>
+            <HotkeyInput
+              value={t.hotkey}
+              onChange={(v) => {
+                const next = [...c.templates];
+                next[i] = { ...t, hotkey: v };
+                set({ templates: next });
+              }}
+            />
+          </div>
           <button
             className={'tpl-mode ' + ((t.autoSend !== false) ? 'auto' : 'insert')}
             title={t.autoSend !== false ? 'Автоотправка: команда выполнится сразу' : 'Только вставка в строку'}

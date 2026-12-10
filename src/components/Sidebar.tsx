@@ -31,6 +31,7 @@ export function Sidebar({
   onToggleGroup,
   onToggleSessions,
   onDeleteGroup,
+  onEditGroup,
   onReorderGroups,
   allowNetDrive = true,
   width,
@@ -61,6 +62,7 @@ export function Sidebar({
   onToggleGroup: (id: string, scope: 'bm' | 'conn') => void;
   onToggleSessions: () => void;
   onDeleteGroup: (id: string) => void;
+  onEditGroup: (g: { id: string; name: string; color?: string }) => void;
   onReorderGroups: (ids: string[]) => void;
   allowNetDrive?: boolean;
   width?: number;
@@ -71,10 +73,10 @@ export function Sidebar({
   const [syncOpen, setSyncOpen] = useState(true);
   const places = (settings as any).__places || [];
   const netDrives = drives.filter((d) => d.unc);
-  const groups: { id: string; name: string }[] = (settings as any).connectionGroups || [];
-  const groupSections = (list: any[], renderOne: (x: any, i: number) => React.ReactNode, scope: 'bm' | 'conn' = 'conn') => {
+  const groups: { id: string; name: string; color?: string }[] = (settings as any).connectionGroups || [];
+  const groupSections = (list: any[], renderOne: (x: any, i: number, groupColor?: string) => React.ReactNode, scope: 'bm' | 'conn' = 'conn') => {
     const out: React.ReactNode[] = [];
-    list.filter((x) => !x.groupId).forEach((x, i) => out.push(renderOne(x, i)));
+    list.filter((x) => !x.groupId).forEach((x, i) => out.push(renderOne(x, i, '')));
     const ui: any = settings.ui as any;
     // у избранного и у SSH/SFTP свои наборы свёрнутых групп; старое поле — только fallback
     const stored = scope === 'bm' ? (ui.collapsedBookmarkGroups ?? ui.collapsedGroups) : (ui.collapsedConnGroups ?? ui.collapsedGroups);
@@ -105,8 +107,16 @@ export function Sidebar({
             title={isCollapsed ? 'Развернуть группу' : 'Свернуть группу'}
           >
             <Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={11} />
-            <span>{g.name}</span>
+            <span className="grp-dot" style={{ background: g.color || 'var(--muted-2)' }} />
+            <span style={{ color: g.color || undefined }}>{g.name}</span>
             <span className="cnt">{items.length}</span>
+            <button
+              className="icon-btn sm grp-edit"
+              title="Изменить группу (название и цвет)"
+              onClick={(e) => { e.stopPropagation(); onEditGroup(g); }}
+            >
+              <Icon name="edit" size={11} />
+            </button>
             <button
               className="icon-btn sm grp-del"
               title="Удалить группу (элементы останутся, но без группы)"
@@ -115,11 +125,11 @@ export function Sidebar({
               <Icon name="x" size={11} />
             </button>
           </div>
-          {!isCollapsed && items.map((x, i) => renderOne(x, i))}
+          {!isCollapsed && items.map((x, i) => renderOne(x, i, g.color))}
         </div>
       );
     }
-    list.filter((x) => x.groupId && !groups.some((g) => g.id === x.groupId)).forEach((x, i) => out.push(renderOne(x, i)));
+    list.filter((x) => x.groupId && !groups.some((g) => g.id === x.groupId)).forEach((x, i) => out.push(renderOne(x, i, '')));
     return out;
   };
   const bookmarks = settings.bookmarks || [];
@@ -159,7 +169,7 @@ export function Sidebar({
             </div>
           ))}
           {bookmarks.length > 0 && <div className="side-divider" />}
-          {groupSections(bookmarks, (b) => (
+          {groupSections(bookmarks, (b, _i, groupColor) => (
             <div
               key={b.id}
               className={'side-item' + (activeUri === b.uri ? ' active' : '')}
@@ -178,8 +188,8 @@ export function Sidebar({
               onClick={() => onOpenBookmark(b)}
               title={b.kind === 'group' ? 'Группа: открывает обе панели' : (b.uri || '')}
             >
-              <span className="ico"><Icon name={b.kind === 'group' ? 'group' : b.kind === 'sftp' ? 'ssh' : 'star'} size={14} /></span>
-              <span className="lbl">{b.name}</span>
+              <span className="ico" style={groupColor ? { color: groupColor } : undefined}><Icon name={b.kind === 'group' ? 'group' : b.kind === 'sftp' ? 'ssh' : 'star'} size={14} /></span>
+              <span className="lbl" style={groupColor ? { color: groupColor } : undefined}>{b.name}</span>
               {b.kind === 'group' && <span className="badge">2</span>}
               <span className="side-actions">
                 <button className="icon-btn sm" title="Переименовать" onClick={(e) => { e.stopPropagation(); onEditBookmark(b); }}><Icon name="edit" size={11} /></button>
@@ -196,10 +206,10 @@ export function Sidebar({
             <button className="icon-btn sm" title="Новый профиль подключения" onClick={onNewConnection}><Icon name="plus" size={13} /></button>
           </div>
           {settings.connections.length === 0 && <div className="side-empty">Добавьте профиль или импортируйте из ~/.ssh/config в настройках.</div>}
-          {groupSections(settings.connections, (c) => (
+          {groupSections(settings.connections, (c, _i, groupColor) => (
             <div key={c.id} className="side-item" onClick={() => onOpenConnection(c)} title={`${c.user}@${c.host}:${c.port}`}>
-              <span className="ico" style={c.color ? { color: c.color } : undefined}><Icon name="server" size={15} /></span>
-              <span className="lbl">{c.name || c.host}</span>
+              <span className="ico" style={(c.color || groupColor) ? { color: c.color || groupColor } : undefined}><Icon name="server" size={15} /></span>
+              <span className="lbl" style={(c.color || groupColor) ? { color: c.color || groupColor } : undefined}>{c.name || c.host}</span>
               <span className="side-actions">
                 <button className="icon-btn sm" title="Открыть терминал" onClick={(e) => { e.stopPropagation(); onOpenTerminal(c); }}><Icon name="terminal" size={13} /></button>
                 <button className="icon-btn sm" title="Изменить профиль" onClick={(e) => { e.stopPropagation(); onEditConnection(c); }}><Icon name="settings" size={13} /></button>

@@ -1,10 +1,10 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, clipboard, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, clipboard, protocol, net, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
 const os = require('os');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
 const { Readable } = require('stream');
 const { spawn } = require('child_process');
@@ -29,6 +29,7 @@ const platform = require('./platform');
 const syncthing = require('./syncthing');
 const localshell = require('./localshell');
 const office = require('./office');
+const updater = require('./updater');
 
 const isDev = !app.isPackaged;
 if (process.env.FZ_USER_DATA) { try { app.setPath('userData', process.env.FZ_USER_DATA); } catch (_) {} }
@@ -90,6 +91,32 @@ function registerMediaProtocol() {
       return new Response('error: ' + e.message, { status: 404 });
     }
   });
+}
+
+
+/** HEIC/HEIF: конвертируем в JPEG, иначе Chromium не покажет картинку. */
+async function previewImageFile(uri) {
+  const file = await vfs.tempLocal(uri);
+  const ext = path.extname(file).toLowerCase();
+  if (!['.heic', '.heif'].includes(ext)) return file;
+  const out = path.join(os.tmpdir(), 'rootpane-' + Date.now() + '.jpg');
+  try {
+    const img = nativeImage.createFromPath(file);
+    if (img && !img.isEmpty()) { fs.writeFileSync(out, img.toJPEG(90)); return out; }
+  } catch (_) {}
+  const tries = [
+    ['sips', ['-s', 'format', 'jpeg', file, '--out', out]],
+    ['magick', [file + '[0]', out]],
+    ['heif-convert', [file, out]],
+    ['ffmpeg', ['-y', '-i', file, '-frames:v', '1', out]]
+  ];
+  for (const [bin, args] of tries) {
+    try {
+      execFileSync(bin, args, { stdio: 'ignore', timeout: 30000 });
+      if (fs.existsSync(out) && fs.statSync(out).size > 0) return out;
+    } catch (_) {}
+  }
+  throw new Error('HEIC/HEIF не поддерживается системой — откройте файл внешним приложением');
 }
 
 function createWindow() {
@@ -347,6 +374,7 @@ app.whenReady().then(() => {
     return { base64: r.data.toString('base64'), size: r.size, eof: r.eof };
   });
   handle('fs:tempLocal', (uri) => vfs.tempLocal(uri));
+  handle('fs:previewImage', (uri) => previewImageFile(uri));
   handle('fs:writeText', (uri, text, encoding) => vfs.writeText(uri, text, encoding));
   handle('fs:writeChunk', ({ uri, offset, oldLength, text, encoding }) => vfs.writeChunk(uri, offset, oldLength, text, encoding));
   handle('fs:readChunkText', (uri, offset, length, encoding, align) => vfs.readChunkText(uri, offset, length, encoding, align));
@@ -542,6 +570,12 @@ app.whenReady().then(() => {
   handle('net:map', (opts) => netdrive.map(opts));
   handle('net:reconnect', (opts) => netdrive.reconnect(opts));
   handle('net:unmap', (letter) => netdrive.unmap(letter));
+
+  /* ---------------- updates ---------------- */
+  updater.setEmitter((p) => send('updater:event', p));
+  handle('updater:check', () => updater.check());
+  handle('updater:install', (info) => updater.install(info));
+  handle('updater:version', () => app.getVersion());
 
   /* ---------------- misc ---------------- */
   handle('shell:openExternal', (url) => { const u = new URL(url); if (!/^https?:$/.test(u.protocol)) throw new Error('bad url'); shell.openExternal(url); return true; });

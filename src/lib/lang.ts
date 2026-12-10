@@ -108,7 +108,7 @@ export function langFor(name: string): any {
 
 export function isMedia(name: string): 'image' | 'video' | 'audio' | 'pdf' | null {
   const e = extOf(name);
-  if (['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif', 'tif', 'tiff'].includes(e)) return 'image';
+  if (['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif', 'tif', 'tiff', 'heic', 'heif'].includes(e)) return 'image';
   if (['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'mpg', 'mpeg', 'flv', 'wmv'].includes(e)) return 'video';
   if (['mp3', 'wav', 'flac', 'ogg', 'oga', 'm4a', 'aac', 'opus', 'wma'].includes(e)) return 'audio';
   if (e === 'pdf') return 'pdf';

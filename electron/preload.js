@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('api', {
     readChunk: (uri, offset, length) => call('fs:readChunk', uri, offset, length),
     detect: (uri) => call('fs:detect', uri),
     tempLocal: (uri) => call('fs:tempLocal', uri),
+    previewImage: (uri) => call('fs:previewImage', uri),
     writeText: (uri, text, enc) => call('fs:writeText', uri, text, enc),
     writeChunk: (o) => call('fs:writeChunk', o),
     readChunkText: (uri, off, len, enc, align) => call('fs:readChunkText', uri, off, len, enc, align),
@@ -126,6 +127,11 @@ contextBridge.exposeInMainWorld('api', {
     chmod: (o) => call('ssh:chmod', o),
     chown: (o) => call('ssh:chown', o)
   },
+  updater: {
+    version: () => call('updater:version'),
+    check: (o) => call('updater:check', o),
+    install: (info) => call('updater:install', info)
+  },
   doc: {
     preview: (uri) => call('doc:preview', uri)
   },
@@ -157,6 +163,7 @@ contextBridge.exposeInMainWorld('api', {
     sftpClosed: (cb) => on('sftp:closed', cb),
     localData: (cb) => on('local:data', cb),
     localClosed: (cb) => on('local:closed', cb),
-    winState: (cb) => on('win:state', cb)
+    winState: (cb) => on('win:state', cb),
+    updaterEvent: (cb) => on('updater:event', cb)
   }
 });

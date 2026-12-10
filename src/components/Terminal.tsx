@@ -8,6 +8,7 @@ import { api } from '../api';
 import { applySuggestion, suggest, Suggestion } from '../lib/suggest';
 import { TemplatesMenu, ScopedTemplate, TemplatesHandle } from './TemplatesMenu';
 import { resolveRemote } from '../lib/uri';
+import { matchSpec } from '../lib/keys';
 import { Connection } from '../types';
 
 type Props = {
@@ -33,6 +34,8 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
   const selRef = useRef(0);
   const navRef = useRef(false);
   const tplRef = useRef<TemplatesHandle | null>(null);
+  const cwdRef = useRef(homePath || '~');
+  const dirsRef = useRef<string[]>([]);
 
   const [sugg, setSugg] = useState<Suggestion[]>([]);
   const [sel, setSel] = useState(0);
@@ -69,8 +72,9 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       .catch(() => {});
   };
 
-  useEffect(() => { setCwd(homePath || '~'); }, [homePath]);
-  useEffect(() => { if (cwd) refreshDirs(cwd); }, [cwd]);
+  useEffect(() => { setCwd(homePath || '~'); cwdRef.current = homePath || '~'; }, [homePath]);
+  useEffect(() => { cwdRef.current = cwd; if (cwd) refreshDirs(cwd); }, [cwd]);
+  useEffect(() => { dirsRef.current = dirs; }, [dirs]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -101,6 +105,21 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       if (ev.type !== 'keydown') return true;
       const swallow = () => { ev.preventDefault(); ev.stopPropagation(); };
       const items = sugRef.current;
+
+      // Ctrl+K — очистка экрана терминала
+      if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key || '').toLowerCase() === 'k') {
+        swallow();
+        term.clear();
+        term.focus();
+        return false;
+      }
+      // хоткей быстрой команды работает только при фокусе в терминале
+      const hk = templatesRef.current.find((t) => t && t.hotkey && matchSpec(ev, t.hotkey));
+      if (hk) {
+        swallow();
+        runTemplate(hk.command);
+        return false;
+      }
 
       // Tab is path completion, never focus navigation and never a suggestion picker
       if (ev.key === 'Tab') {
@@ -163,14 +182,14 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       try {
         let items: any[] = [];
         try {
-          items = await api.ssh.complete({ sessionId, connection, cwd, prefix: token });
+          items = await api.ssh.complete({ sessionId, connection, cwd: cwdRef.current, prefix: token });
         } catch (_) { items = []; }
-        if (!items.length && dirs.length) {
+        if (!items.length && dirsRef.current.length) {
           // fallback: the directory listing already fetched with `ls -1p`
           const cut = Math.max(token.lastIndexOf('/'));
           const prefixDir = cut >= 0 ? token.slice(0, cut + 1) : '';
           const base = (cut >= 0 ? token.slice(cut + 1) : token).toLowerCase();
-          items = dirs
+          items = dirsRef.current
             .filter((d) => d.toLowerCase().startsWith(base))
             .map((d) => ({ name: d.replace(/\/$/, ''), path: prefixDir + d, isDir: d.endsWith('/') }));
         }
@@ -298,7 +317,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
 
   useEffect(() => { sugRef.current = sugg; selRef.current = sel; }, [sugg, sel]);
 
-  const subst = (cmd: string) => cmd.replace(/\{\{path\}\}/g, cwd === '~' ? (homePath || '.') : cwd);
+  const subst = (cmd: string) => cmd.replace(/\{\{path\}\}/g, cwdRef.current === '~' ? (homePath || '.') : cwdRef.current);
 
   const runTemplate = (cmd: string) => {
     const text = subst(cmd);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Field } from './ui';
+import { Modal, Field, HotkeyInput } from './ui';
 import { Icon } from '../lib/icons';
 import { api, errText } from '../api';
 import { Settings, Template } from '../types';
@@ -146,6 +146,9 @@ export function SettingsDialog({
           <label className="checkbox"><input type="checkbox" checked={settings.ui.dirsFirst} onChange={(e) => patch({ ui: { dirsFirst: e.target.checked } })} />Папки сначала</label>
           <label className="checkbox"><input type="checkbox" checked={settings.ui.confirmDelete} onChange={(e) => patch({ ui: { confirmDelete: e.target.checked } })} />Подтверждать удаление</label>
           <label className="checkbox"><input type="checkbox" checked={settings.ui.useTrash} onChange={(e) => patch({ ui: { useTrash: e.target.checked } })} />Удалять локальные файлы в корзину</label>
+          <div className="section-title">Обновления</div>
+          <label className="checkbox"><input type="checkbox" checked={settings.updates?.enabled !== false} onChange={(e) => patch({ updates: { enabled: e.target.checked } })} />Следить за обновлениями</label>
+          <label className="checkbox"><input type="checkbox" checked={settings.updates?.checkOnStart !== false} onChange={(e) => patch({ updates: { checkOnStart: e.target.checked } })} />Проверять при каждом запуске</label>
           <div className="grid2" style={{ marginTop: 12 }}>
             <Field label="Проверка ключа сервера">
               <select className="input" value={settings.knownHostsPolicy} onChange={(e) => patch({ knownHostsPolicy: e.target.value })}>
@@ -195,6 +198,7 @@ export function SettingsDialog({
             </Field>
           </div>
           <label className="checkbox"><input type="checkbox" checked={settings.terminal.cursorBlink} onChange={(e) => patch({ terminal: { cursorBlink: e.target.checked } })} />Мигающий курсор</label>
+          <label className="checkbox"><input type="checkbox" checked={settings.terminal.restore !== false} onChange={(e) => patch({ terminal: { restore: e.target.checked } })} />Запоминать открытые терминалы и восстанавливать при запуске</label>
           <div className="field-hint" style={{ marginTop: 10 }}>Подсказки: Tab или автоподсказки при вводе. Поддерживаются PHP, Laravel/artisan, Composer, Python, MySQL, psql, ClickHouse, Docker, Supervisor, Apache, Nginx, systemctl, git.</div>
         </>
       )}
@@ -267,16 +271,16 @@ export function SettingsDialog({
 
 function GlobalTemplates({ settings, onPatch }: { settings: Settings; onPatch: (p: any) => Promise<void> }) {
   const [q, setQ] = useState('');
-  const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean }>({ name: '', command: '', autoSend: true });
+  const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean; hotkey?: string }>({ name: '', command: '', autoSend: true, hotkey: '' });
   const list = (settings.templates || []).filter((t) => !q.trim() || (t.name + ' ' + t.command).toLowerCase().includes(q.trim().toLowerCase()));
 
   const save = async () => {
     if (!draft.command.trim()) return;
-    const t: Template = { id: draft.id || 't_' + Date.now().toString(36), name: draft.name.trim() || draft.command.slice(0, 30), command: draft.command.trim(), autoSend: draft.autoSend };
+    const t: Template = { id: draft.id || 't_' + Date.now().toString(36), name: draft.name.trim() || draft.command.slice(0, 30), command: draft.command.trim(), autoSend: draft.autoSend, hotkey: draft.hotkey || '' };
     await api.template.save(t, null);
     const st = await api.settings.get();
     onPatch({ templates: st.templates });
-    setDraft({ name: '', command: '', autoSend: true });
+    setDraft({ name: '', command: '', autoSend: true, hotkey: '' });
   };
 
   return (
@@ -293,8 +297,8 @@ function GlobalTemplates({ settings, onPatch }: { settings: Settings; onPatch: (
         {list.map((t) => (
           <div className="lb-item" key={t.id}>
             <span className={'tpl-mode ' + (t.autoSend !== false ? 'auto' : 'insert')}><Icon name={t.autoSend !== false ? 'play' : 'edit'} size={10} /></span>
-            <span className="grow"><b style={{ fontWeight: 550 }}>{t.name}</b><span className="sub" style={{ marginLeft: 8 }}>{t.command}</span></span>
-            <button className="icon-btn sm" title="Изменить" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false })}><Icon name="edit" size={12} /></button>
+            <span className="grow"><b style={{ fontWeight: 550 }}>{t.name}</b>{t.hotkey && <span className="badge" style={{ marginLeft: 6 }}>{formatSpec(t.hotkey)}</span>}<span className="sub" style={{ marginLeft: 8 }}>{t.command}</span></span>
+            <button className="icon-btn sm" title="Изменить" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false, hotkey: t.hotkey || '' })}><Icon name="edit" size={12} /></button>
             <button className="icon-btn sm danger" title="Удалить" onClick={async () => { await api.template.remove(t.id, null); const st = await api.settings.get(); onPatch({ templates: st.templates }); }}><Icon name="trash" size={12} /></button>
           </div>
         ))}
@@ -307,6 +311,9 @@ function GlobalTemplates({ settings, onPatch }: { settings: Settings; onPatch: (
             <option value="auto">Автоотправка</option>
             <option value="insert">Вставить в строку</option>
           </select>
+        </Field>
+        <Field label="Хоткей (в фокусе терминала)">
+          <HotkeyInput value={draft.hotkey} onChange={(v) => setDraft({ ...draft, hotkey: v })} />
         </Field>
       </div>
       <div className="flex">

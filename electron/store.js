@@ -27,7 +27,8 @@ const DEFAULTS = {
     sidebarWidth: 236
   },
   editor: { fontSize: 13, wordWrap: true, tabSize: 4, autoSave: false, maxSizeMb: 12 },
-  terminal: { fontSize: 13, fontFamily: 'Cascadia Mono, Consolas, monospace', cursorBlink: true },
+  terminal: { fontSize: 13, fontFamily: 'Cascadia Mono, Consolas, monospace', cursorBlink: true, restore: true, sessions: [] },
+  updates: { enabled: true, checkOnStart: true },
   viewer: { pageSizeKb: 256, csvHeader: true, csvDelimiter: 'auto' },
   sync: { folder: '' },
   language: 'ru',
@@ -59,6 +60,7 @@ function normTemplate(t) {
     id: (t && t.id) || uid('t_'),
     name: (t && t.name) || '',
     command: (t && t.command) || '',
+    hotkey: (t && t.hotkey) || '',
     autoSend: !(t && t.autoSend === false)
   };
 }

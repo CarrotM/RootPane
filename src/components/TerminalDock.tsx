@@ -114,7 +114,7 @@ export function TerminalDock({
             <div className="ttl">SSH-терминал</div>
             <div className="sub">Выберите подключение или добавьте профиль с ключом из ~/.ssh/config</div>
             <div className="conn-pick">
-              <button className="conn-card" onClick={onNewLocal}>
+              <button className="conn-card" onClick={() => onNewLocal()}>
                 <Icon name="terminal" size={16} />
                 <span><span className="cc-name">{shellName} (локально)</span><div className="cc-host">системный шелл</div></span>
               </button>
@@ -137,7 +137,7 @@ export function TerminalDock({
           </div>
         )}
         {sessions.map((s) => (
-          <div key={s.id} style={{ display: s.id === activeId ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}>
+          <div key={s.id} className={'dock-term-pane' + (s.id === activeId ? ' active' : '')} style={{ display: s.id === activeId ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}>
             {s.kind === 'local' ? (
               <LocalTerminal
                 sessionId={s.id}

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Modal, Field } from './ui';
+import { Modal, Field, HotkeyInput } from './ui';
 import { Icon } from '../lib/icons';
 import { api, errText } from '../api';
 import { Bookmark, Connection, Template } from '../types';
@@ -125,7 +125,7 @@ export function ProfileTemplatesDialog({
 }) {
   const [templates, setTemplates] = useState<Template[]>(connection.templates || []);
   const [q, setQ] = useState('');
-  const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean }>({ name: '', command: '', autoSend: true });
+  const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean; hotkey?: string }>({ name: '', command: '', autoSend: true, hotkey: '' });
   const [err, setErr] = useState('');
 
   const list = templates.filter((t) => !q.trim() || (t.name + ' ' + t.command).toLowerCase().includes(q.trim().toLowerCase()));
@@ -133,10 +133,10 @@ export function ProfileTemplatesDialog({
   const save = async () => {
     if (!draft.command.trim()) return;
     try {
-      const t: Template = { id: draft.id || 't_' + Date.now().toString(36), name: draft.name.trim() || draft.command.slice(0, 30), command: draft.command.trim(), autoSend: draft.autoSend };
+      const t: Template = { id: draft.id || 't_' + Date.now().toString(36), name: draft.name.trim() || draft.command.slice(0, 30), command: draft.command.trim(), autoSend: draft.autoSend, hotkey: draft.hotkey || '' };
       const saved = await api.template.save(t, { connectionId: connection.id });
       setTemplates((prev) => [...prev.filter((x) => x.id !== saved.id), saved]);
-      setDraft({ name: '', command: '', autoSend: true });
+      setDraft({ name: '', command: '', autoSend: true, hotkey: '' });
       setErr('');
     } catch (e) { setErr(errText(e)); }
   };
@@ -159,7 +159,7 @@ export function ProfileTemplatesDialog({
           <div className="lb-item" key={t.id}>
             <span className={'tpl-mode ' + (t.autoSend !== false ? 'auto' : 'insert')}><Icon name={t.autoSend !== false ? 'play' : 'edit'} size={10} /></span>
             <span className="grow"><b style={{ fontWeight: 550 }}>{t.name}</b><span className="sub" style={{ marginLeft: 8 }}>{t.command}</span></span>
-            <button className="icon-btn sm" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false })}><Icon name="edit" size={12} /></button>
+            <button className="icon-btn sm" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false, hotkey: t.hotkey || '' })}><Icon name="edit" size={12} /></button>
             <button className="icon-btn sm danger" onClick={async () => {
               await api.template.remove(t.id, { connectionId: connection.id });
               setTemplates((prev) => prev.filter((x) => x.id !== t.id));
@@ -175,6 +175,9 @@ export function ProfileTemplatesDialog({
             <option value="auto">Автоотправка</option>
             <option value="insert">Вставить в строку</option>
           </select>
+        </Field>
+        <Field label="Хоткей (в фокусе терминала)">
+          <HotkeyInput value={draft.hotkey} onChange={(v) => setDraft({ ...draft, hotkey: v })} />
         </Field>
       </div>
       {err && <div className="field-error">{err}</div>}
@@ -232,24 +235,46 @@ export function HelpDialog({ settings, onClose }: { settings: any; onClose: () =
 }
 
 
-export function GroupDialog({ onSave, onClose }: { onSave: (name: string) => void; onClose: () => void }) {
-  const [name, setName] = useState('');
+const GROUP_COLORS = ['', '#5b9dff', '#4ee0a8', '#f5c76b', '#ff7b7b', '#c9a2ff', '#66e3d0', '#ff9ac0'];
+
+export function GroupDialog({ onSave, onClose, initial }: {
+  onSave: (name: string, color?: string) => void;
+  onClose: () => void;
+  initial?: { id?: string; name?: string; color?: string };
+}) {
+  const [name, setName] = useState(initial?.name || '');
+  const [color, setColor] = useState(initial?.color || '');
+  const save = () => { if (name.trim()) onSave(name.trim(), color); };
   return (
     <Modal
-      title="Новая группа"
+      title={initial?.id ? 'Изменить группу' : 'Новая группа'}
       icon="group"
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>Отмена</button>
-          <button className="btn primary" disabled={!name.trim()} onClick={() => onSave(name.trim())}>
-            <Icon name="plus" size={14} />Создать
+          <button className="btn primary" disabled={!name.trim()} onClick={save}>
+            <Icon name={initial?.id ? 'save' : 'plus'} size={14} />{initial?.id ? 'Сохранить' : 'Создать'}
           </button>
         </>
       }
     >
       <Field label="Название группы" hint="например: Магазины, Серверы, Клиенты">
-        <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) onSave(name.trim()); }} placeholder="Магазины" />
+        <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} placeholder="Магазины" />
+      </Field>
+      <Field label="Цвет группы" hint="наследуется подключениями и закладками без своего цвета">
+        <div className="flex" style={{ flexWrap: 'wrap' }}>
+          {GROUP_COLORS.map((c) => (
+            <button
+              key={c || 'none'}
+              className="icon-btn"
+              title={c || 'без цвета'}
+              onClick={() => setColor(c)}
+              style={{ width: 26, height: 26, borderRadius: 8, background: c || 'var(--card)', border: color === c ? '2px solid var(--text)' : '1px solid var(--border)' }}
+            >{!c && <Icon name="x" size={11} />}</button>
+          ))}
+          <input type="color" value={color || '#5b9dff'} onChange={(e) => setColor(e.target.value)} style={{ width: 34, height: 26, background: 'transparent', border: 0, cursor: 'pointer' }} title="Свой цвет" />
+        </div>
       </Field>
     </Modal>
   );

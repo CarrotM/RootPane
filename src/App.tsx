@@ -56,7 +56,7 @@ type DialogState =
   | { type: 'search' }
   | { type: 'bookmark'; initial?: Bookmark | null }
   | { type: 'help' }
-  | { type: 'group' }
+  | { type: 'group'; initial?: { id?: string; name?: string; color?: string } }
   | { type: 'sudo'; tab: TabState }
   | { type: 'templates'; connection: Connection }
   | { type: 'conflicts'; pending: { mode: 'copy' | 'move'; items: Entry[]; destUri: string } }
@@ -74,6 +74,11 @@ export default function App() {
   const [drives, setDrives] = useState<any[]>([]);
   const [sessions, setSessions] = useState<SftpSession[]>([]);
   const [terminals, setTerminals] = useState<TerminalSession[]>([]);
+  const [updateInfo, setUpdateInfo] = useState<any>(null);
+  const [updateEvent, setUpdateEvent] = useState<any>(null);
+  const updateChecked = useRef(false);
+  const termsReadyRef = useRef(false);
+  const lastTermsRef = useRef('');
   const [termOpen, setTermOpen] = useState(false);
   const [activeTerm, setActiveTerm] = useState<string | null>(null);
   const [termHeight, setTermHeight] = useState(300);
@@ -311,12 +316,69 @@ export default function App() {
           ...builds.right.map((t) => fetchInto('right', t.id, t.uri))
         ]);
         await refreshDrives();
+
+        // восстановление терминалов (опция «Запоминать терминалы»)
+        const savedTerms = st.terminal?.restore ? (st.terminal.sessions || []) : [];
+        if (savedTerms.length) {
+          const restored: TerminalSession[] = [];
+          for (const d of savedTerms.slice(0, 8)) {
+            try {
+              if (d.kind === 'local') {
+                const r = await api.local.start({ cwd: d.cwd });
+                restored.push({ id: r.id, connId: 'local', title: r.shellName || d.title || 'Терминал', kind: 'local', alive: true, shellName: r.shellName, flavor: r.flavor, cwd: (r as any).cwd || d.cwd });
+              } else if (d.connId) {
+                const c = (st.connections || []).find((x: Connection) => x.id === d.connId);
+                if (!c) continue;
+                const r = await api.ssh.shellOpen(c);
+                restored.push({ id: r.id, connId: c.id, title: c.name || c.host, connection: c, alive: true });
+              }
+            } catch (_) {}
+          }
+          if (restored.length) {
+            setTerminals(restored);
+            const idx = Number.isFinite(st.terminal.activeSession) ? Math.min(st.terminal.activeSession, restored.length - 1) : restored.length - 1;
+            setActiveTerm(restored[Math.max(0, idx)].id);
+            setTermOpen(true);
+          }
+        }
+        termsReadyRef.current = true;
       } catch (e) {
         toast('error', errText(e));
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /* persist terminal sessions (только описания, процессы перезапускаются) */
+  useEffect(() => {
+    if (!termsReadyRef.current) return;
+    if (!settings.terminal?.restore) return;
+    const desc = terminals.map((t) => ({
+      kind: t.kind || 'ssh',
+      connId: t.connId,
+      title: t.title,
+      cwd: t.cwd,
+      shellName: t.shellName,
+      flavor: t.flavor
+    }));
+    const activeSession = terminals.findIndex((t) => t.id === activeTerm);
+    const key = JSON.stringify({ desc, activeSession });
+    if (key === lastTermsRef.current) return;
+    lastTermsRef.current = key;
+    api.settings.patch({ terminal: { sessions: desc, activeSession } }).catch(() => {});
+  }, [terminals, activeTerm, settings.terminal?.restore]);
+
+  /* обновления: проверка при старте (можно отключить в настройках) */
+  useEffect(() => {
+    if (!info || updateChecked.current) return;
+    if (settings.updates?.enabled === false || settings.updates?.checkOnStart === false) return;
+    updateChecked.current = true;
+    api.updater.check()
+      .then((r: any) => { if (r && r.available) setUpdateInfo(r); })
+      .catch(() => {});
+  }, [info, settings.updates?.enabled, settings.updates?.checkOnStart]);
+
+  useEffect(() => api.events.updaterEvent((p: any) => setUpdateEvent(p)), []);
 
   const refreshDrives = async () => {
     try {
@@ -475,8 +537,9 @@ export default function App() {
 
   const openLocalTerminal = async (atPath?: string) => {
     try {
+      const at = typeof atPath === 'string' ? atPath : '';
       const tab = tabOf(activePaneRef.current);
-      const cwd = atPath || (tab && tab.kind === 'local' ? parseUri(tab.uri).path : info?.special?.home);
+      const cwd = at || (tab && tab.kind === 'local' ? parseUri(tab.uri).path : info?.special?.home);
       const r = await api.local.start({ cwd });
       const sess: TerminalSession = { id: r.id, connId: 'local', title: r.shellName || info?.supports?.shellName || 'Терминал', kind: 'local', alive: true, shellName: r.shellName, flavor: r.flavor, cwd: (r as any).cwd };
       setTerminals((t) => [...t, sess]);
@@ -1103,7 +1166,7 @@ export default function App() {
         e.stopPropagation();
         setTermOpen(true);
         setActiveTerm(target.id);
-        setTimeout(() => { (document.querySelector('.dock .xterm-helper-textarea') as HTMLElement | null)?.focus(); }, 60);
+        setTimeout(() => { (document.querySelector('.dock-term-pane.active .xterm-helper-textarea') as HTMLElement | null)?.focus(); }, 80);
         return;
       }
 
@@ -1262,6 +1325,7 @@ export default function App() {
             onToggleGroup={toggleGroup}
             onToggleSessions={() => patchSettings({ ui: { sessionsCollapsed: !settings.ui.sessionsCollapsed } })}
             onDeleteGroup={deleteGroup}
+            onEditGroup={(g) => setDialog({ type: 'group', initial: g })}
             onReorderGroups={reorderGroups}
             onCreateGroup={() => setDialog({ type: 'group' })}
             width={settings.ui.sidebarWidth || 236}
@@ -1415,12 +1479,20 @@ export default function App() {
       )}
       {dialog?.type === 'group' && (
         <GroupDialog
+          initial={dialog.initial}
           onClose={() => setDialog(null)}
-          onSave={async (name) => {
+          onSave={async (name, color) => {
             const list = settings.connectionGroups || [];
-            await patchSettings({ connectionGroups: [...list, { id: 'g' + Date.now().toString(36), name }] });
-            setDialog(null);
-            toast('ok', name, 'Группа создана');
+            if (dialog.initial?.id) {
+              const next = list.map((g) => (g.id === dialog.initial!.id ? { ...g, name, color } : g));
+              await patchSettings({ connectionGroups: next });
+              setDialog(null);
+              toast('ok', name, 'Группа обновлена');
+            } else {
+              await patchSettings({ connectionGroups: [...list, { id: 'g' + Date.now().toString(36), name, color }] });
+              setDialog(null);
+              toast('ok', name, 'Группа создана');
+            }
           }}
         />
       )}
@@ -1506,6 +1578,34 @@ export default function App() {
       {busy && (
         <div className="overlay-progress" style={{ width: 380 }}>
           <div className="row1"><div className="spinner" /><span className="nm">{busy}</span></div>
+        </div>
+      )}
+      {updateInfo && (
+        <div className="update-toast">
+          <div className="ut-head">
+            <Icon name="download" size={16} />
+            <b>Доступно обновление {updateInfo.version}</b>
+            <button className="icon-btn sm" title="Скрыть" onClick={() => setUpdateInfo(null)}><Icon name="x" size={12} /></button>
+          </div>
+          <div className="ut-sub">Установлена {updateInfo.current}. Файл: {updateInfo.asset?.name}</div>
+          {updateEvent?.status === 'downloading' && (
+            <div className="ut-progress">
+              <div className="ut-bar"><span style={{ width: Math.round(((updateEvent.loaded || 0) / Math.max(1, updateEvent.total || 1)) * 100) + '%' }} /></div>
+              <span className="mono">{Math.round(((updateEvent.loaded || 0) / Math.max(1, updateEvent.total || 1)) * 100)}%</span>
+            </div>
+          )}
+          {updateEvent?.status === 'error' && <div className="field-error">{updateEvent.error}</div>}
+          <div className="ut-actions">
+            <button
+              className="btn sm primary"
+              disabled={updateEvent?.status === 'downloading' || updateEvent?.status === 'installing'}
+              onClick={() => { setUpdateEvent({ status: 'downloading', loaded: 0, total: updateInfo.asset?.size || 0 }); api.updater.install(updateInfo); }}
+            >
+              {updateEvent?.status === 'downloading' || updateEvent?.status === 'installing' ? <div className="spinner" /> : <Icon name="download" size={12} />}
+              Установить
+            </button>
+            <button className="btn sm" onClick={() => setUpdateInfo(null)}>Позже</button>
+          </div>
         </div>
       )}
       <Toasts toasts={toasts} onClose={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
