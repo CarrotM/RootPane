@@ -349,7 +349,7 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
     const st = await api.settings.get();
     const nextColors = { ...(st.templateGroupColors || {}) };
     delete nextColors[name];
-    await onPatch(scope === 'local' ? { localTemplates: st.localTemplates, templateGroupColors: nextColors } : { templates: st.templates, templateGroupColors: nextColors });
+    await onPatch(scope === 'local' ? { localTemplates: st.localTemplates, templateGroupColors: nextColors } : (typeof scope === 'object' ? { connections: st.connections, templateGroupColors: nextColors } : { templates: st.templates, templateGroupColors: nextColors }));
   };
   const list = all.filter((t) => !q.trim() || (t.name + ' ' + t.command + ' ' + (t.group || '')).toLowerCase().includes(q.trim().toLowerCase()));
 
@@ -407,7 +407,10 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
       {allGroups.length === 0 && <div className="field-hint">Групп пока нет — создайте ниже или введите название в поле «Группа».</div>}
       {allGroups.map((g) => (
         <div className="flex" key={g} style={{ marginBottom: 6 }}>
-          <input type="color" value={colors[g] || '#5b9dff'} onChange={(e) => setGroupColor(g, e.target.value)} style={{ width: 34, height: 26, border: 0, background: 'transparent' }} />
+          {['#5b9dff', '#4ee0a8', '#ffb454', '#ff7b7b', '#c58fff', '#8a94a6'].map((c) => (
+            <button key={c} title={c} onClick={() => setGroupColor(g, c)} style={{ width: 16, height: 16, borderRadius: 5, padding: 0, background: c, border: (colors[g] || '') === c ? '2px solid var(--text)' : '1px solid var(--border)', cursor: 'pointer' }} />
+          ))}
+          <input type="color" value={colors[g] || '#5b9dff'} onChange={(e) => setGroupColor(g, e.target.value)} title="Другой цвет" style={{ width: 30, height: 24, border: 0, background: 'transparent' }} />
           <span className="grow">{g}</span>
           <button className="icon-btn sm danger" title="Удалить группу" onClick={() => removeGroup(g)}><Icon name="trash" size={12} /></button>
         </div>

@@ -629,6 +629,13 @@ export default function App() {
     const loc = (settings.localTemplates || []).map((t) => ({ ...t, scope: 'local' as const }));
     return [...glob, ...loc];
   }, [settings.templates, settings.localTemplates]);
+  useEffect(() => {
+    setTerminals((ts) => ts.map((t) => {
+      const fresh = (settings.connections || []).find((c) => c.id === t.connId);
+      return fresh && fresh !== t.connection ? { ...t, connection: fresh } : t;
+    }));
+  }, [settings.connections]);
+
   const activeTermConn = terminals.find((t) => t.id === activeTerm)?.connection;
   const mergedTemplates: ScopedTemplate[] = useMemo(() => {
     const glob = (settings.templates || []).map((t) => ({ ...t, scope: 'global' as const }));
