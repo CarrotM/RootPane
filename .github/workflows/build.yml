@@ -144,10 +144,6 @@ jobs:
           if [ ${#files[@]} -eq 0 ]; then echo "no dmg found"; ls -lh release; exit 1; fi
           echo "uploading: ${files[*]}"
           ls -lh "${files[@]}"
-          if command -v gh >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-            exit 0
-          fi
           api="https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME"
           json="$(curl -fsSL -H "Authorization: token $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api")"
           upload="$(printf '%s' "$json" | grep -o '"upload_url": *"[^"]*"' | head -1 | cut -d'"' -f4 | cut -d'{' -f1)"
@@ -155,7 +151,7 @@ jobs:
           for f in "${files[@]}"; do
             name="$(basename "$f")"
             echo "→ $name ($(stat -f%z "$f") bytes)"
-            curl -fS --retry 10 --retry-delay 15 -X POST \
+            curl -fS --retry 20 --retry-all-errors --retry-delay 20 --max-time 7200 -X POST \
               -H "Authorization: token $GH_TOKEN" \
               -H "Content-Type: application/octet-stream" \
               --data-binary @"$f" "$upload?name=$name"
