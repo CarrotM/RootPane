@@ -40,6 +40,27 @@ const dotenv = {
   }
 };
 
+
+// Apache/httpd: директивы в начале строки, секции <Directory ...>, комментарии и ${переменные}
+const apacheConf = {
+  startState: () => ({}),
+  token(stream: any) {
+    if (stream.sol()) {
+      if (stream.match(/^\s*#.*/)) return 'comment';
+      if (stream.match(/^\s*<\/?[A-Za-z][\w:-]*/)) return 'tagName';
+      if (stream.match(/^\s*[A-Za-z][\w-]*/)) return 'keyword';
+    }
+    if (stream.match(/^\s+/)) return null;
+    if (stream.match(/^"[^"]*"/) || stream.match(/^'[^']*'/)) return 'string';
+    if (stream.match(/^\$\{[^}]+\}/)) return 'variableName';
+    if (stream.match(/^\d+/)) return 'number';
+    if (stream.match(/^(on|off|true|false|all|none|any)/i)) return 'bool';
+    if (stream.match(/^#.*/)) return 'comment';
+    stream.next();
+    return null;
+  }
+};
+
 const CODE_EXT = new Set([
   'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'json', 'jsonc', 'py', 'pyw', 'php', 'phtml', 'blade',
   'sql', 'md', 'markdown', 'css', 'scss', 'less', 'html', 'htm', 'vue', 'twig', 'xml', 'svg',
@@ -72,6 +93,7 @@ export function langFor(name: string): any {
   if (base === '.env' || base.startsWith('.env.')) return StreamLanguage.define(dotenv);
   if (base === 'dockerfile' || base.startsWith('dockerfile.')) return StreamLanguage.define(dockerFile);
   if (base === 'makefile') return StreamLanguage.define(shell);
+  if (base === '.htaccess' || base === 'apache2.conf' || base === 'httpd.conf' || /apache|httpd/i.test(base)) return StreamLanguage.define(apacheConf);
   if (base.includes('nginx') && base.endsWith('.conf')) return StreamLanguage.define(nginx);
   if (base === '.gitignore' || base === '.dockerignore') return StreamLanguage.define(properties);
 
@@ -90,7 +112,8 @@ export function langFor(name: string): any {
     case 'sh': case 'bash': case 'zsh': case 'profile': return StreamLanguage.define(shell);
     case 'ps1': case 'psm1': return StreamLanguage.define(powerShell);
     case 'bat': case 'cmd': return StreamLanguage.define(shell);
-    case 'ini': case 'conf': case 'cfg': case 'env': case 'properties': case 'htaccess': case 'gitignore': return StreamLanguage.define(properties);
+    case 'conf': return StreamLanguage.define(apacheConf);
+    case 'ini': case 'cfg': case 'env': case 'properties': case 'htaccess': case 'gitignore': return StreamLanguage.define(properties);
     case 'nginx': return StreamLanguage.define(nginx);
     case 'c': case 'h': return StreamLanguage.define(c);
     case 'cpp': case 'hpp': case 'cc': case 'cxx': return StreamLanguage.define(cpp);

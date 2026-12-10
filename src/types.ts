@@ -106,6 +106,8 @@ export type Settings = {
     layout: 'dual' | 'single';
     restoreTabs: boolean;
     sidebarWidth: number;
+    collapsedSections?: string[];
+    quickPanelOpen?: boolean;
   };
   editor: { fontSize: number; wordWrap: boolean; tabSize: number; autoSave: boolean; maxSizeMb: number };
   terminal: { fontSize: number; fontFamily: string; cursorBlink: boolean; restore?: boolean; sessions?: any[] };
@@ -118,7 +120,8 @@ export type Settings = {
   localTemplates?: Template[];
   keys: Record<string, string>;
   bookmarks: Bookmark[];
-  connectionGroups?: { id: string; name: string; color?: string }[];
+  connectionGroups?: { id: string; name: string; color?: string; parentId?: string }[];
+  bookmarkGroups?: { id: string; name: string; color?: string; parentId?: string }[];
   lastTabs: { left: any[]; right: any[] };
   knownHostsPolicy: string;
   [k: string]: any;

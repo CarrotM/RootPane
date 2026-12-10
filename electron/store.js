@@ -39,6 +39,7 @@ const DEFAULTS = {
   keys: {},
   bookmarks: [],
   connectionGroups: [],
+  bookmarkGroups: [],
   lastTabs: { left: [], right: [] },
   syncthing: { enabled: false, url: 'http://127.0.0.1:8384', apiKey: '', refreshSec: 5 },
   knownHostsPolicy: 'accept',
@@ -180,6 +181,8 @@ class Store {
     if (!Array.isArray(this.cache.connections)) this.cache.connections = [];
     if (!Array.isArray(this.cache.bookmarks)) this.cache.bookmarks = [];
     if (!Array.isArray(this.cache.templates)) this.cache.templates = [];
+    // раньше группы были общими для избранного и SSH — переносим их в отдельный набор
+    if (!Array.isArray(data.bookmarkGroups)) this.cache.bookmarkGroups = (this.cache.connectionGroups || []).map((g) => ({ ...g }));
     if (!this.cache.keys || typeof this.cache.keys !== 'object') this.cache.keys = {};
     if (!this.cache.syncthing) this.cache.syncthing = { ...DEFAULTS.syncthing };
     if (!this.cache.ui.layout) this.cache.ui.layout = 'dual';

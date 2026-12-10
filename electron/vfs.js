@@ -14,6 +14,12 @@ const b64e = (s) => Buffer.from(s, 'utf8').toString('base64url');
 const b64d = (s) => Buffer.from(s, 'base64url').toString('utf8');
 
 /** Parse a virtual URI into a descriptor */
+/** Сессия с включённым sudo: чтение/запись можно повторить под root. */
+function canSudo(sessionId) {
+  const s = ssh.getSftpSession(sessionId);
+  return !!(s && s.sudoPassword);
+}
+
 function parse(uri) {
   if (!uri) return { kind: 'local', path: '' };
   if (typeof uri === 'string' && uri.startsWith('sftp://')) {
@@ -187,7 +193,17 @@ async function remove(uris, opts = {}) {
 async function readText(uri, max, encoding = 'auto') {
   const d = parse(uri);
   if (d.kind === 'local') return fsops.readText(d.path, max, encoding);
-  if (d.kind === 'sftp') return ssh.sftpReadText(d.sessionId, d.path, max, encoding);
+  if (d.kind === 'sftp') {
+    try {
+      return await ssh.sftpReadText(d.sessionId, d.path, max, encoding);
+    } catch (e) {
+      if (!canSudo(d.sessionId)) throw e;
+      const buf = await ssh.sudoReadBuffer(d.sessionId, d.path);
+      if (max && buf.length > max) throw new Error('Файл слишком большой для редактора');
+      const dec = textcodec.decode(buf, encoding);
+      return { text: dec.text, size: buf.length, mtime: Date.now(), encoding: dec.encoding };
+    }
+  }
   const a = parse(d.archiveUri);
   const buf = await archive.readFile(a.path, d.inner);
   if (buf.includes(0)) throw new Error('Бинарный файл нельзя открыть в редакторе');
@@ -198,7 +214,16 @@ async function readText(uri, max, encoding = 'auto') {
 async function writeText(uri, text, encoding = 'utf-8') {
   const d = parse(uri);
   if (d.kind === 'local') return fsops.writeText(d.path, text, encoding);
-  if (d.kind === 'sftp') return ssh.sftpWriteText(d.sessionId, d.path, text, encoding);
+  if (d.kind === 'sftp') {
+    try {
+      return await ssh.sftpWriteText(d.sessionId, d.path, text, encoding);
+    } catch (e) {
+      if (!canSudo(d.sessionId)) throw e;
+      const buf = textcodec.encode(text, encoding);
+      await ssh.sudoWriteFile(d.sessionId, d.path, buf);
+      return { mtime: Date.now(), size: buf.length };
+    }
+  }
   throw new Error('Редактирование внутри архива недоступно — распакуйте файл');
 }
 
@@ -217,9 +242,16 @@ async function readBinary(uri, max = 24 * 1024 * 1024) {
     return { buffer: await fsp.readFile(d.path), size: st.size };
   }
   if (d.kind === 'sftp') {
-    const st = await ssh.sftpStatPath(d.sessionId, d.path);
-    if (st.size > max) throw new Error('Файл слишком большой для просмотра (' + fsops.formatBytes(st.size) + ')');
-    return { buffer: await ssh.sftpReadBinary(d.sessionId, d.path), size: st.size };
+    try {
+      const st = await ssh.sftpStatPath(d.sessionId, d.path);
+      if (st.size > max) throw new Error('Файл слишком большой для просмотра (' + fsops.formatBytes(st.size) + ')');
+      return { buffer: await ssh.sftpReadBinary(d.sessionId, d.path), size: st.size };
+    } catch (e) {
+      if (!canSudo(d.sessionId) || /слишком большой/.test(e.message || '')) throw e;
+      const buf = await ssh.sudoReadBuffer(d.sessionId, d.path);
+      if (buf.length > max) throw new Error('Файл слишком большой для просмотра (' + fsops.formatBytes(buf.length) + ')');
+      return { buffer: buf, size: buf.length };
+    }
   }
   const a = parse(d.archiveUri);
   const buf = await archive.readFile(a.path, d.inner, null, max);
@@ -252,20 +284,27 @@ async function readChunk(uri, offset = 0, length = 256 * 1024) {
     }
   }
   if (d.kind === 'sftp') {
-    const s = ssh.getSftpSession(d.sessionId);
-    if (!s) throw new Error('SFTP-сессия не активна');
-    const full = await ssh.sftpResolve(d.sessionId, d.path);
-    const st = await ssh.sftpStatPath(d.sessionId, d.path);
-    const end = Math.min(st.size, offset + length) - 1;
-    const buf = await new Promise((resolve, reject) => {
-      if (st.size === 0) return resolve(Buffer.alloc(0));
-      const chunks = [];
-      const rs = s.sftp.createReadStream(full, { start: offset, end });
-      rs.on('data', (c) => chunks.push(c));
-      rs.on('error', reject);
-      rs.on('end', () => resolve(Buffer.concat(chunks)));
-    });
-    return { data: buf, size: st.size, eof: offset + buf.length >= st.size };
+    const ses = ssh.getSftpSession(d.sessionId);
+    if (!ses) throw new Error('SFTP-сессия не активна');
+    try {
+      const full = await ssh.sftpResolve(d.sessionId, d.path);
+      const st = await ssh.sftpStatPath(d.sessionId, d.path);
+      const endOff = Math.min(st.size, offset + length) - 1;
+      const buf = await new Promise((resolve, reject) => {
+        if (st.size === 0) return resolve(Buffer.alloc(0));
+        const chunks = [];
+        const rs = ses.sftp.createReadStream(full, { start: offset, end: endOff });
+        rs.on('data', (c) => chunks.push(c));
+        rs.on('error', reject);
+        rs.on('end', () => resolve(Buffer.concat(chunks)));
+      });
+      return { data: buf, size: st.size, eof: offset + buf.length >= st.size };
+    } catch (e) {
+      if (!canSudo(d.sessionId)) throw e;
+      const all = await ssh.sudoReadBuffer(d.sessionId, d.path);
+      const part = all.slice(offset, offset + length);
+      return { data: part, size: all.length, eof: offset + part.length >= all.length };
+    }
   }
   const a = parse(d.archiveUri);
   const full = await archive.readFile(a.path, d.inner);
@@ -305,7 +344,13 @@ async function tempLocal(uri) {
   const out = path.join(dir, name || 'file');
   if (fs.existsSync(out)) return out;
   if (d.kind === 'sftp') {
-    await ssh.download(d.sessionId, [d.path], dir, {});
+    try {
+      await ssh.download(d.sessionId, [d.path], dir, {});
+    } catch (e) {
+      if (!canSudo(d.sessionId)) throw e;
+      const buf = await ssh.sudoReadBuffer(d.sessionId, d.path);
+      await fsp.writeFile(out, buf);
+    }
   } else {
     const a = parse(d.archiveUri);
     const buf = await archive.readFile(a.path, d.inner);
@@ -348,23 +393,34 @@ async function writeChunk(uri, offset, oldLength, text, encoding = 'utf-8') {
     return { size: nst.size, offset: start, written: size2(encodedLen(text, encoding)) };
   }
   if (d.kind === 'sftp') {
-    const s = ssh.getSftpSession(d.sessionId);
-    if (!s) throw new Error('SFTP-сессия не активна');
+    const ses = ssh.getSftpSession(d.sessionId);
+    if (!ses) throw new Error('SFTP-сессия не активна');
     const full = await ssh.sftpResolve(d.sessionId, d.path);
-    const st = await ssh.sftpStatPath(d.sessionId, d.path);
-    const start = Math.max(0, Math.min(offset, st.size));
-    const end = Math.max(start, Math.min(start + oldLength, st.size));
-    const dir = await tempDir();
-    const payload = path.join(dir, 'chunk.bin');
-    await fsp.writeFile(payload, textcodec.encode(text, encoding));
-    const remoteTmp = full + '.rptmp';
-    const page = remoteTmp + '.page';
-    await ssh.putFile(d.sessionId, payload, page);
-    const fullCmd = `head -c ${start} ${sshQuote(full)} > ${sshQuote(remoteTmp)} && cat ${sshQuote(page)} >> ${sshQuote(remoteTmp)} && tail -c +${end + 1} ${sshQuote(full)} >> ${sshQuote(remoteTmp)} && mv -f ${sshQuote(remoteTmp)} ${sshQuote(full)} && rm -f ${sshQuote(page)}`;
-    const r = await ssh.sftpExec(d.sessionId, fullCmd, null);
-    if (r.code) throw new Error(r.stderr || 'Не удалось записать страницу на сервер');
-    const nst = await ssh.sftpStatPath(d.sessionId, d.path);
-    return { size: nst.size, offset: start, written: encodedLen(text, encoding) };
+    const payload = textcodec.encode(text, encoding);
+    try {
+      const st = await ssh.sftpStatPath(d.sessionId, d.path);
+      const start = Math.max(0, Math.min(offset, st.size));
+      const end = Math.max(start, Math.min(start + oldLength, st.size));
+      const dir = await tempDir();
+      const tmpPayload = path.join(dir, 'chunk.bin');
+      await fsp.writeFile(tmpPayload, payload);
+      const remoteTmp = full + '.rptmp';
+      const page = remoteTmp + '.page';
+      await ssh.putFile(d.sessionId, tmpPayload, page);
+      const fullCmd = `head -c ${start} ${sshQuote(full)} > ${sshQuote(remoteTmp)} && cat ${sshQuote(page)} >> ${sshQuote(remoteTmp)} && tail -c +${end + 1} ${sshQuote(full)} >> ${sshQuote(remoteTmp)} && mv -f ${sshQuote(remoteTmp)} ${sshQuote(full)} && rm -f ${sshQuote(page)}`;
+      const r = await ssh.sftpExec(d.sessionId, fullCmd, null);
+      if (r.code) throw new Error(r.stderr || 'Не удалось записать страницу на сервер');
+      const nst = await ssh.sftpStatPath(d.sessionId, d.path);
+      return { size: nst.size, offset: start, written: encodedLen(text, encoding) };
+    } catch (e) {
+      if (!canSudo(d.sessionId)) throw e;
+      const all = await ssh.sudoReadBuffer(d.sessionId, d.path);
+      const start = Math.max(0, Math.min(offset, all.length));
+      const end = Math.max(start, Math.min(start + oldLength, all.length));
+      const next = Buffer.concat([all.slice(0, start), payload, all.slice(end)]);
+      await ssh.sudoWriteFile(d.sessionId, d.path, next);
+      return { size: next.length, offset: start, written: payload.length };
+    }
   }
   throw new Error('Редактирование внутри архива недоступно');
 }
@@ -376,10 +432,7 @@ async function openExternal(uri) {
   const d = parse(uri);
   if (d.kind === 'local') { await fsops.openPath(d.path); return; }
   if (d.kind === 'sftp') {
-    const st = await ssh.sftpStatPath(d.sessionId, d.path);
-    const dir = await tempDir();
-    await ssh.download(d.sessionId, [d.path], dir, {});
-    const local = path.join(dir, path.posix.basename(d.path));
+    const local = await tempLocal(uri);
     await fsops.openPath(local);
     return local;
   }

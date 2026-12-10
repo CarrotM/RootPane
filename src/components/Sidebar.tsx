@@ -28,12 +28,16 @@ export function Sidebar({
   onOpenConfig,
   onReorderBookmarks,
   onCreateGroup,
+  onCreateSubgroup,
+  onMoveBookmarkToGroup,
   onToggleGroup,
   onToggleSessions,
   onDeleteGroup,
   onEditGroup,
   onReorderConnections,
   onReorderGroups,
+  collapsedSections = [],
+  onToggleSection,
   allowNetDrive = true,
   width,
   onResize
@@ -59,46 +63,69 @@ export function Sidebar({
   onRefreshDrives: () => void;
   onOpenConfig: () => void;
   onReorderBookmarks: (ids: string[]) => void;
-  onCreateGroup: () => void;
+  onCreateGroup: (scope: 'bm' | 'conn') => void;
+  onCreateSubgroup: (parentId: string, scope: 'bm' | 'conn') => void;
+  onMoveBookmarkToGroup: (bookmarkId: string, groupId: string) => void;
   onToggleGroup: (id: string, scope: 'bm' | 'conn') => void;
   onToggleSessions: () => void;
-  onDeleteGroup: (id: string) => void;
-  onEditGroup: (g: { id: string; name: string; color?: string }) => void;
+  onDeleteGroup: (id: string, scope: 'bm' | 'conn') => void;
+  onEditGroup: (g: { id: string; name: string; color?: string; parentId?: string }, scope: 'bm' | 'conn') => void;
   onReorderConnections: (ids: string[]) => void;
-  onReorderGroups: (ids: string[]) => void;
+  onReorderGroups: (ids: string[], scope: 'bm' | 'conn') => void;
+  collapsedSections?: string[];
+  onToggleSection?: (id: string) => void;
   allowNetDrive?: boolean;
   width?: number;
   onResize?: (w: number) => void;
 }) {
   const sessionsCollapsed = !!(settings.ui as any).sessionsCollapsed;
+  const sections = new Set<string>(collapsedSections || []);
+  const sec = (id: string) => sections.has(id);
   const [netOpen, setNetOpen] = useState(true);
   const [syncOpen, setSyncOpen] = useState(true);
   const places = (settings as any).__places || [];
   const netDrives = drives.filter((d) => d.unc);
-  const groups: { id: string; name: string; color?: string }[] = (settings as any).connectionGroups || [];
+  const groupsFor = (scope: 'bm' | 'conn'): { id: string; name: string; color?: string; parentId?: string }[] =>
+    (scope === 'bm' ? (settings as any).bookmarkGroups : (settings as any).connectionGroups) || [];
   const groupSections = (list: any[], renderOne: (x: any, i: number, groupColor?: string) => React.ReactNode, scope: 'bm' | 'conn' = 'conn') => {
     const out: React.ReactNode[] = [];
-    list.filter((x) => !x.groupId).forEach((x, i) => out.push(renderOne(x, i, '')));
+    const groups = groupsFor(scope);
+    const ids = new Set(groups.map((g) => g.id));
     const ui: any = settings.ui as any;
-    // у избранного и у SSH/SFTP свои наборы свёрнутых групп; старое поле — только fallback
     const stored = scope === 'bm' ? (ui.collapsedBookmarkGroups ?? ui.collapsedGroups) : (ui.collapsedConnGroups ?? ui.collapsedGroups);
     const collapsed = new Set<string>(stored || []);
-    for (const g of groups) {
+
+    list.filter((x) => !x.groupId || !ids.has(x.groupId)).forEach((x, i) => out.push(renderOne(x, i, '')));
+
+    const renderGroup = (g: { id: string; name: string; color?: string }, depth: number): React.ReactNode => {
       const items = list.filter((x) => x.groupId === g.id);
+      const kids = groups.filter((x) => (x.parentId || '') === g.id);
       const isCollapsed = collapsed.has(g.id);
-      out.push(
+      return (
         <div
           className={'side-group' + (isCollapsed ? ' collapsed' : '')}
           key={'grp-' + g.id}
-          onDragOver={(e) => { if (e.dataTransfer.types.includes('text/rp-group')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
+          style={{ marginLeft: depth ? depth * 10 : 0 }}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('text/rp-group') || e.dataTransfer.types.includes('text/rp-bookmark')) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+            }
+          }}
           onDrop={(e) => {
+            const bm = e.dataTransfer.getData('text/rp-bookmark');
+            if (bm) {
+              e.preventDefault();
+              onMoveBookmarkToGroup(bm, g.id);
+              return;
+            }
             const from = e.dataTransfer.getData('text/rp-group');
             if (!from || from === g.id) return;
             e.preventDefault();
-            const ids = groups.map((x) => x.id).filter((id) => id !== from);
-            const at = ids.indexOf(g.id);
-            ids.splice(at < 0 ? ids.length : at, 0, from);
-            onReorderGroups(ids);
+            const order = groups.map((x) => x.id).filter((id) => id !== from);
+            const at = order.indexOf(g.id);
+            order.splice(at < 0 ? order.length : at, 0, from);
+            onReorderGroups(order, scope);
           }}
         >
           <div
@@ -114,24 +141,33 @@ export function Sidebar({
             <span className="cnt">{items.length}</span>
             <button
               className="icon-btn sm grp-edit"
-              title="Изменить группу (название и цвет)"
-              onClick={(e) => { e.stopPropagation(); onEditGroup(g); }}
+              title="Создать подгруппу"
+              onClick={(e) => { e.stopPropagation(); onCreateSubgroup(g.id, scope); }}
+            >
+              <Icon name="plus" size={11} />
+            </button>
+            <button
+              className="icon-btn sm grp-edit"
+              title="Изменить группу (название, цвет, родитель)"
+              onClick={(e) => { e.stopPropagation(); onEditGroup(g, scope); }}
             >
               <Icon name="edit" size={11} />
             </button>
             <button
               className="icon-btn sm grp-del"
               title="Удалить группу (элементы останутся, но без группы)"
-              onClick={(e) => { e.stopPropagation(); onDeleteGroup(g.id); }}
+              onClick={(e) => { e.stopPropagation(); onDeleteGroup(g.id, scope); }}
             >
               <Icon name="x" size={11} />
             </button>
           </div>
           {!isCollapsed && items.map((x, i) => renderOne(x, i, g.color))}
+          {!isCollapsed && kids.map((kid) => renderGroup(kid, depth + 1))}
         </div>
       );
-    }
-    list.filter((x) => x.groupId && !groups.some((g) => g.id === x.groupId)).forEach((x, i) => out.push(renderOne(x, i, '')));
+    };
+
+    groups.filter((g) => !g.parentId || !ids.has(g.parentId)).forEach((g) => out.push(renderGroup(g, 0)));
     return out;
   };
   const bookmarks = settings.bookmarks || [];
@@ -161,7 +197,7 @@ export function Sidebar({
         <div className="side-section">
           <div className="side-title">
             <span>Места</span><span className="grow" />
-            <button className="icon-btn sm" title="Новая группа" onClick={onCreateGroup}><Icon name="group" size={13} /></button>
+            <button className="icon-btn sm" title="Новая группа избранного" onClick={() => onCreateGroup('bm')}><Icon name="group" size={13} /></button>
             <button className="icon-btn sm" title="Добавить текущую папку в избранное (Ctrl+D)" onClick={onAddBookmark}><Icon name="plus" size={13} /></button>
           </div>
           {places.map((p: any) => (
@@ -204,9 +240,13 @@ export function Sidebar({
         <div className="side-section">
           <div className="side-title">
             <span>SSH / SFTP</span><span className="grow" />
-            <button className="icon-btn sm" title="Новая группа" onClick={onCreateGroup}><Icon name="group" size={13} /></button>
+            <button className="icon-btn sm" title={sec('ssh') ? 'Развернуть SSH/SFTP' : 'Свернуть SSH/SFTP'} onClick={() => onToggleSection?.('ssh')}>
+              <Icon name={sec('ssh') ? 'chevron-right' : 'chevron-down'} size={12} />
+            </button>
+            <button className="icon-btn sm" title="Новая группа SSH/SFTP" onClick={() => onCreateGroup('conn')}><Icon name="group" size={13} /></button>
             <button className="icon-btn sm" title="Новый профиль подключения" onClick={onNewConnection}><Icon name="plus" size={13} /></button>
           </div>
+          {!sec('ssh') && <>
           {settings.connections.length === 0 && <div className="side-empty">Добавьте профиль или импортируйте из ~/.ssh/config в настройках.</div>}
           {groupSections(settings.connections, (c, _i, groupColor) => (
             <div
@@ -235,6 +275,7 @@ export function Sidebar({
               </span>
             </div>
           ))}
+          </>}
         </div>
 
         {sessions.length > 0 && (
@@ -261,9 +302,12 @@ export function Sidebar({
         <div className="side-section">
           <div className="side-title">
             <span>Диски</span><span className="grow" />
+            <button className="icon-btn sm" title={sec('disks') ? 'Развернуть диски' : 'Свернуть диски'} onClick={() => onToggleSection?.('disks')}>
+              <Icon name={sec('disks') ? 'chevron-right' : 'chevron-down'} size={12} />
+            </button>
             <button className="icon-btn sm" title="Обновить" onClick={onRefreshDrives}><Icon name="refresh" size={12} /></button>
           </div>
-          {drives.filter((d) => !d.unc).map((d) => {
+          {!sec('disks') && drives.filter((d) => !d.unc).map((d) => {
             const uri = d.path;
             const pct = d.total ? Math.max(2, Math.round(((d.total - d.free) / d.total) * 100)) : 0;
             return (

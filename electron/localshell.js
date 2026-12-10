@@ -68,14 +68,30 @@ function start({ cwd }) {
   });
   const ses = { id, child, buf: '', flavor: shell.flavor };
   sessions.set(id, ses);
-  const send = (text) => { if (ses.onData) ses.onData(text); };
+  let outBuf = '';
+  let outTimer = null;
+  const flushOut = () => {
+    outTimer = null;
+    if (!outBuf) return;
+    const chunk = outBuf;
+    outBuf = '';
+    if (ses.onData) ses.onData(chunk);
+  };
+  const send = (text) => {
+    outBuf += String(text || '');
+    if (!outTimer) outTimer = setTimeout(flushOut, 8);
+  };
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
   // bash без tty пишет две служебные строки — в терминале они только мешают
   const stripStartupNoise = (t) => String(t).split(String.fromCharCode(10)).filter((l) => !/^bash: (cannot set terminal process group|no job control)/.test(l)).join(String.fromCharCode(10));
   child.stdout.on('data', (d) => send(stripStartupNoise(d)));
   child.stderr.on('data', (d) => send(stripStartupNoise(d)));
-  child.on('exit', () => { sessions.delete(id); if (ses.onClose) ses.onClose(); });
+  child.on('exit', () => {
+    if (outTimer) { clearTimeout(outTimer); flushOut(); }
+    sessions.delete(id);
+    if (ses.onClose) ses.onClose();
+  });
   child.on('error', (e) => send('\r\n[' + shell.name + '] ' + e.message + '\r\n'));
 
   if (shell.flavor === 'powershell') {

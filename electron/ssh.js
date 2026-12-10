@@ -520,6 +520,13 @@ async function sudoRename(sessionId, from, to) {
   return to;
 }
 
+/** Чтение файла под root в бинарном виде (base64, без потерь кодировки). */
+async function sudoReadBuffer(sessionId, path) {
+  const r = await sudoExec(sessionId, `base64 -- ${shellQuote(path)}`, null);
+  if (r.code) throw new Error(r.stderr || 'sudo base64: код ' + r.code);
+  return Buffer.from(String(r.stdout || '').replace(/\s+/g, ''), 'base64');
+}
+
 async function sudoRead(sessionId, path) {
   const r = await sudoExec(sessionId, `cat -- ${shellQuote(path)}`, null);
   if (r.code) throw new Error(r.stderr || 'sudo cat: код ' + r.code);
@@ -557,13 +564,25 @@ async function shellOpen(connInput) {
   });
   const ses = { id, client, stream, conn, backlog: [] };
   shellSessions.set(id, ses);
+  // склеиваем вывод в окно 8 мс: меньше IPC-вызовов и заметно ровнее терминал
+  let outBuf = '';
+  let outTimer = null;
+  const flushOut = () => {
+    outTimer = null;
+    if (!outBuf) return;
+    const chunk = outBuf;
+    outBuf = '';
+    if (ses.onData) ses.onData(chunk);
+    else { ses.backlog.push(chunk); if (ses.backlog.length > 200) ses.backlog.shift(); }
+  };
   stream.on('data', (d) => {
     const s = d.toString('utf8');
     maybeAutoSudo(ses, s);
-    if (ses.onData) ses.onData(s);
-    else { ses.backlog.push(s); if (ses.backlog.length > 200) ses.backlog.shift(); }
+    outBuf += s;
+    if (!outTimer) outTimer = setTimeout(flushOut, 8);
   });
   const close = () => {
+    if (outTimer) { clearTimeout(outTimer); flushOut(); }
     shellSessions.delete(id);
     if (ses.onClose) ses.onClose();
   };
@@ -625,7 +644,19 @@ async function complete(sessionId, cwd, prefix, home) {
   else if (baseCwd.startsWith('~/')) baseCwd = homeDir + baseCwd.slice(1);
   const dir = dirPart.startsWith('/') ? dirPart : `${baseCwd.replace(/\/?$/, '/')}${dirPart}`;
   let items = [];
-  try { items = await sftpList(sessionId, dir); } catch (_) { return []; }
+  try {
+    items = await sftpList(sessionId, dir);
+  } catch (_) {
+    // на части серверов SFTP-листинг недоступен — пробуем обычный ls через exec
+    try {
+      const r = await sftpExec(sessionId, `LC_ALL=C ls -1ap -- ${shellQuote(dir)}`, null);
+      if (!r.code) {
+        items = String(r.stdout || '').split(String.fromCharCode(10)).filter(Boolean)
+          .filter((n) => n !== './' && n !== '../')
+          .map((n) => ({ name: n.replace(/\/$/, ''), isDir: n.endsWith('/') }));
+      }
+    } catch (_) {}
+  }
   const low = base.toLowerCase();
   const out = [];
   for (const it of items) {
@@ -642,7 +673,7 @@ async function complete(sessionId, cwd, prefix, home) {
 module.exports = {
   connect, resolveConnection, sftpConnect, sftpClose, sftpList, sudoList, sftpResolve, sftpStatPath, sftpReadText,
   sftpReadBinary,  sftpWriteText, sftpMkdir, sftpRemove, sftpRename, upload, download, putFile, remoteCopy, sftpExec, shellOpen, shellWrite,
-  sudoExec, sudoWriteFile, sudoRemove, sudoMkdir, sudoRename, sudoRead,
+  sudoExec, sudoWriteFile, sudoRemove, sudoMkdir, sudoRename, sudoRead, sudoReadBuffer,
   chmodPath, chownPath, complete,
   shellResize, shellClose, closeAll, shellSessions, sftpSessions, maybeAutoSudo,
   getShellSession: (id) => shellSessions.get(id), getSftpSession: (id) => sftpSessions.get(id)

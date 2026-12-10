@@ -240,17 +240,30 @@ export function HelpDialog({ settings, onClose }: { settings: any; onClose: () =
 
 const GROUP_COLORS = ['', '#5b9dff', '#4ee0a8', '#f5c76b', '#ff7b7b', '#c9a2ff', '#66e3d0', '#ff9ac0'];
 
-export function GroupDialog({ onSave, onClose, initial }: {
-  onSave: (name: string, color?: string) => void;
+export function GroupDialog({ onSave, onClose, initial, scope = 'conn', parentId = '', groups = [] }: {
+  onSave: (name: string, color?: string, parentId?: string) => void;
   onClose: () => void;
-  initial?: { id?: string; name?: string; color?: string };
+  initial?: { id?: string; name?: string; color?: string; parentId?: string };
+  scope?: 'bm' | 'conn';
+  parentId?: string;
+  groups?: { id: string; name: string; parentId?: string }[];
 }) {
   const [name, setName] = useState(initial?.name || '');
   const [color, setColor] = useState(initial?.color || '');
-  const save = () => { if (name.trim()) onSave(name.trim(), color); };
+  const [parent, setParent] = useState(initial?.parentId || parentId || '');
+  const save = () => { if (name.trim()) onSave(name.trim(), color, scope === 'bm' ? parent : undefined); };
+  // нельзя выбрать саму группу или её потомка родителем
+  const descendants = new Set<string>([initial?.id || '']);
+  if (initial?.id) {
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const g of groups) if (g.parentId && descendants.has(g.parentId) && !descendants.has(g.id)) { descendants.add(g.id); grew = true; }
+    }
+  }
   return (
     <Modal
-      title={initial?.id ? 'Изменить группу' : 'Новая группа'}
+      title={initial?.id ? 'Изменить группу' : (scope === 'bm' ? 'Новая группа избранного' : 'Новая группа SSH/SFTP')}
       icon="group"
       onClose={onClose}
       footer={
@@ -265,7 +278,15 @@ export function GroupDialog({ onSave, onClose, initial }: {
       <Field label="Название группы" hint="например: Магазины, Серверы, Клиенты">
         <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} placeholder="Магазины" />
       </Field>
-      <Field label="Цвет группы" hint="наследуется подключениями и закладками без своего цвета">
+      {scope === 'bm' && (
+        <Field label="Родительская группа" hint="пусто — группа верхнего уровня; вложенность любая">
+          <select className="input" value={parent} onChange={(e) => setParent(e.target.value)}>
+            <option value="">— верхний уровень —</option>
+            {groups.filter((g) => !descendants.has(g.id)).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+        </Field>
+      )}
+      <Field label="Цвет группы" hint="наследуется закладками и подключениями без своего цвета">
         <div className="flex" style={{ flexWrap: 'wrap' }}>
           {GROUP_COLORS.map((c) => (
             <button
@@ -281,4 +302,5 @@ export function GroupDialog({ onSave, onClose, initial }: {
       </Field>
     </Modal>
   );
+
 }

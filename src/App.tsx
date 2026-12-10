@@ -56,7 +56,7 @@ type DialogState =
   | { type: 'search' }
   | { type: 'bookmark'; initial?: Bookmark | null }
   | { type: 'help' }
-  | { type: 'group'; initial?: { id?: string; name?: string; color?: string } }
+  | { type: 'group'; initial?: { id?: string; name?: string; color?: string; parentId?: string }; scope?: 'bm' | 'conn'; parentId?: string }
   | { type: 'sudo'; tab: TabState }
   | { type: 'templates'; connection: Connection }
   | { type: 'conflicts'; pending: { mode: 'copy' | 'move'; items: Entry[]; destUri: string; newName?: string } }
@@ -74,6 +74,7 @@ export default function App() {
   const [drives, setDrives] = useState<any[]>([]);
   const [sessions, setSessions] = useState<SftpSession[]>([]);
   const [terminals, setTerminals] = useState<TerminalSession[]>([]);
+  const collapsedSectionsRef = useRef<string[]>([]);
   const [updateInfo, setUpdateInfo] = useState<any>(null);
   const [updateEvent, setUpdateEvent] = useState<any>(null);
   const updateChecked = useRef(false);
@@ -276,6 +277,7 @@ export default function App() {
         const [inf, st] = await Promise.all([api.app.info(), api.settings.get()]);
         setInfo(inf);
         setSettings(st);
+        collapsedSectionsRef.current = st.ui.collapsedSections || [];
         setTermHeight(st.ui.terminalHeight || 300);
         const home = inf.special.home as string;
         const last = st.lastTabs || {};
@@ -495,19 +497,38 @@ export default function App() {
     patchSettings({ ui: { [field]: [...cur] } });
   };
 
-  const deleteGroup = async (id: string) => {
+  const deleteGroup = async (id: string, scope: 'bm' | 'conn' = 'conn') => {
+    if (scope === 'bm') {
+      const all = settingsRef.current.bookmarkGroups || [];
+      const doomed = new Set<string>([id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const g of all) if (g.parentId && doomed.has(g.parentId) && !doomed.has(g.id)) { doomed.add(g.id); grew = true; }
+      }
+      const groups = all.filter((g) => !doomed.has(g.id));
+      const bookmarks = settingsRef.current.bookmarks.map((b) => (b.groupId && doomed.has(b.groupId) ? { ...b, groupId: '' } : b));
+      await patchSettings({ bookmarkGroups: groups, bookmarks });
+      toast('info', 'Группа избранного удалена, закладки перенесены в общий список');
+      return;
+    }
     const groups = (settingsRef.current.connectionGroups || []).filter((g) => g.id !== id);
     const connections = settingsRef.current.connections.map((c) => (c.groupId === id ? { ...c, groupId: '' } : c));
-    const bookmarks = settingsRef.current.bookmarks.map((b) => (b.groupId === id ? { ...b, groupId: '' } : b));
-    await patchSettings({ connectionGroups: groups, connections, bookmarks });
-    toast('info', 'Группа удалена, элементы перенесены в общий список');
+    await patchSettings({ connectionGroups: groups, connections });
+    toast('info', 'Группа удалена, подключения перенесены в общий список');
   };
 
-  const reorderGroups = (ids: string[]) => {
-    const byId = new Map((settingsRef.current.connectionGroups || []).map((g) => [g.id, g]));
+  const reorderGroups = (ids: string[], scope: 'bm' | 'conn' = 'conn') => {
+    const src = scope === 'bm' ? (settingsRef.current.bookmarkGroups || []) : (settingsRef.current.connectionGroups || []);
+    const byId = new Map(src.map((g) => [g.id, g]));
     const next = ids.map((id) => byId.get(id)).filter(Boolean);
-    for (const g of settingsRef.current.connectionGroups || []) if (!ids.includes(g.id)) next.push(g);
-    patchSettings({ connectionGroups: next });
+    for (const g of src) if (!ids.includes(g.id)) next.push(g);
+    patchSettings(scope === 'bm' ? { bookmarkGroups: next } : { connectionGroups: next });
+  };
+
+  const moveBookmarkToGroup = (bookmarkId: string, groupId: string) => {
+    patchSettings({ bookmarks: settingsRef.current.bookmarks.map((b) => (b.id === bookmarkId ? { ...b, groupId } : b)) });
+    toast('ok', 'Закладка перемещена');
   };
 
   const reorderConnections = (ids: string[]) => {
@@ -1351,6 +1372,14 @@ export default function App() {
     }
   };
 
+  const toggleSidebarSection = (id: string) => {
+    const cur = new Set<string>(collapsedSectionsRef.current || []);
+    if (cur.has(id)) cur.delete(id); else cur.add(id);
+    const next = [...cur];
+    collapsedSectionsRef.current = next;
+    patchSettings({ ui: { collapsedSections: next } });
+  };
+
   const paneProps = (id: 'left' | 'right') => ({
     pane: panes[id],
     active: activePane === id,
@@ -1427,10 +1456,14 @@ export default function App() {
             onToggleGroup={toggleGroup}
             onToggleSessions={() => patchSettings({ ui: { sessionsCollapsed: !settings.ui.sessionsCollapsed } })}
             onDeleteGroup={deleteGroup}
-            onEditGroup={(g) => setDialog({ type: 'group', initial: g })}
+            onEditGroup={(g, scope) => setDialog({ type: 'group', initial: g, scope })}
             onReorderConnections={reorderConnections}
+            collapsedSections={settings.ui.collapsedSections || []}
+            onToggleSection={toggleSidebarSection}
             onReorderGroups={reorderGroups}
-            onCreateGroup={() => setDialog({ type: 'group' })}
+            onCreateGroup={(scope) => setDialog({ type: 'group', scope })}
+            onCreateSubgroup={(parentId, scope) => setDialog({ type: 'group', scope, parentId })}
+            onMoveBookmarkToGroup={moveBookmarkToGroup}
             width={settings.ui.sidebarWidth || 236}
             onResize={(w) => patchSettings({ ui: { sidebarWidth: w } })}
           />
@@ -1589,16 +1622,22 @@ export default function App() {
       {dialog?.type === 'group' && (
         <GroupDialog
           initial={dialog.initial}
+          scope={dialog.scope || 'conn'}
+          parentId={dialog.parentId}
+          groups={dialog.scope === 'bm' ? (settings.bookmarkGroups || []) : []}
           onClose={() => setDialog(null)}
-          onSave={async (name, color) => {
-            const list = settings.connectionGroups || [];
+          onSave={async (name, color, parentId) => {
+            const isBm = (dialog.scope || 'conn') === 'bm';
+            const list: any[] = isBm ? (settings.bookmarkGroups || []) : (settings.connectionGroups || []);
+            const item = { ...(dialog.initial || {}), name, color, parentId: isBm ? (parentId || '') : undefined };
             if (dialog.initial?.id) {
-              const next = list.map((g) => (g.id === dialog.initial!.id ? { ...g, name, color } : g));
-              await patchSettings({ connectionGroups: next });
+              const next = list.map((g) => (g.id === dialog.initial!.id ? { ...g, ...item } : g));
+              await patchSettings(isBm ? { bookmarkGroups: next } : { connectionGroups: next });
               setDialog(null);
               toast('ok', name, 'Группа обновлена');
             } else {
-              await patchSettings({ connectionGroups: [...list, { id: 'g' + Date.now().toString(36), name, color }] });
+              const created = { id: 'g' + Date.now().toString(36), ...item };
+              await patchSettings(isBm ? { bookmarkGroups: [...list, created] } : { connectionGroups: [...list, created] });
               setDialog(null);
               toast('ok', name, 'Группа создана');
             }

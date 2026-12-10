@@ -180,6 +180,13 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
     });
 
 
+    // замена текущей строки бэкспейсами: работает и там, где нет Ctrl+U
+    const replaceLine = (next: string) => {
+      const cur = lineRef.current;
+      send(''.repeat(cur.length) + next);
+      lineRef.current = next;
+    };
+
     const completePath = async (): Promise<boolean> => {
       const line = lineRef.current;
       const m = line.match(/(\S*)$/);
