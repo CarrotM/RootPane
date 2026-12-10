@@ -13,7 +13,7 @@
 const { execFileSync } = require('child_process');
 const path = require('path');
 
-exports.default = async function afterSign(context) {
+async function afterSign(context) {
   if (process.platform !== 'darwin') return;
   if (process.env.CSC_LINK || process.env.CSC_NAME || process.env.CSC_IDENTITY) return;
 
@@ -29,4 +29,7 @@ exports.default = async function afterSign(context) {
     console.warn('[afterSign] подписать не удалось:', e.message);
     console.warn('[afterSign] установите Developer ID или создайте самоподписанный сертификат (docs/PLATFORMS.md).');
   }
-};
+}
+
+module.exports = afterSign;
+module.exports.default = afterSign;
