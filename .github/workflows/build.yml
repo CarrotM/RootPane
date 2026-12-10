@@ -91,6 +91,8 @@ jobs:
 
   build-mac:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.build_mac)
+    permissions:
+      contents: write
     # свой Mac: метки по умолчанию [self-hosted, macOS]; hosted — раннер GitHub macos-14
     runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.mac_runner == 'hosted') && 'macos-14' || 'self-hosted' }}
     timeout-minutes: 60
@@ -119,7 +121,27 @@ jobs:
           codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Identifier=|Signature=" || true
           codesign --verify --deep --strict "$APP"
 
-      - name: Upload artifacts
+      - name: Wait for release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ github.ref_name }}" >/dev/null; then
+              echo "release exists"; exit 0
+            fi
+            sleep 10
+          done
+          echo "release not found, continuing anyway"
+
+      # при теге льём dmg сразу в релиз: один трансфер вместо artifact + download
+      - name: Attach dmg to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.dmg
+          generate_release_notes: false
+
+      - name: Upload artifacts (manual runs)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: rootpane-mac
@@ -144,22 +166,3 @@ jobs:
         with:
           files: artifacts/**/*
           generate_release_notes: true
-
-  # dmg прикрепляется к тому же релизу, когда mac-сборка завершилась успешно;
-  # Windows/Linux релиз при этом не ждёт macOS.
-  release-mac:
-    if: startsWith(github.ref, 'refs/tags/v') && needs.build-mac.result == 'success'
-    needs: build-mac
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: rootpane-mac
-          path: artifacts
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/**/*
-          generate_release_notes: false
