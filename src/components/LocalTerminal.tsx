@@ -152,7 +152,10 @@ export function LocalTerminal({
       if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key || '').toLowerCase() === 'k') {
         swallow();
         term.clear();
-        actionsRef.current?.insert('');
+        lineRef.current = '';
+        setSugList([]);
+        atStartRef.current = false;
+        writePrompt();
         term.focus();
         return false;
       }

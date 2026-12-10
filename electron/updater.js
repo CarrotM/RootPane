@@ -55,8 +55,7 @@ function assetFor(platform, arch, assets) {
   if (platform === 'darwin') {
     const a = arch === 'arm64' ? 'arm64' : 'x64';
     return assets.find((x) => new RegExp('^RootPane-.*-' + a + '\\.dmg$', 'i').test(name(x)))
-      || assets.find((x) => new RegExp('-' + a + '\\.zip$', 'i').test(name(x)))
-      || assets.find((x) => /\.dmg$/i.test(name(x)));
+      || assets.find((x) => new RegExp('-' + a + '\\.zip$', 'i').test(name(x)));
   }
   if (platform === 'linux') {
     return assets.find((x) => /\.AppImage$/i.test(name(x)) && /x86_64|amd64/i.test(name(x)))
@@ -136,14 +135,18 @@ function run(cmd, args, opts = {}) {
 
 async function installMac(dmg) {
   const mnt = await fsp.mkdtemp(path.join(os.tmpdir(), 'rp-dmg-'));
+  let mounted = false;
   try {
     await run('hdiutil', ['attach', dmg, '-nobrowse', '-quiet', '-mountpoint', mnt]);
+    mounted = true;
     const entries = await fsp.readdir(mnt);
     const appName = entries.find((n) => n.endsWith('.app')) || 'RootPane.app';
     const src = path.join(mnt, appName);
     const dst = path.join('/Applications', appName);
     await run('ditto', [src, dst]);
     emit({ status: 'installing' });
+    await run('hdiutil', ['detach', mnt, '-quiet']).catch(() => {});
+    mounted = false;
     await run('open', [dst]).catch(() => {});
     app.exit(0);
   } catch (e) {
@@ -151,7 +154,7 @@ async function installMac(dmg) {
     await shell.openPath(dmg).catch(() => {});
     emit({ status: 'ready', path: dmg, error: e.message });
   } finally {
-    await run('hdiutil', ['detach', mnt, '-quiet']).catch(() => {});
+    if (mounted) await run('hdiutil', ['detach', mnt, '-quiet']).catch(() => {});
     try { await fsp.rmdir(mnt); } catch (_) {}
   }
 }

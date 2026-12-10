@@ -30,6 +30,7 @@ export function SettingsDialog({
 }) {
   const [tab, setTab] = useState<'ui' | 'behavior' | 'editor' | 'terminal' | 'keys' | 'templates' | 'syncthing' | 'data'>('ui');
   const [dataDir, setDataDir] = useState(info?.dataDir || '');
+  const [updMsg, setUpdMsg] = useState('');
   const patch = (p: any) => onPatch(p);
   const keys = currentKeys(settings.keys);
   const [capturing, setCapturing] = useState<ActionId | null>(null);
@@ -149,6 +150,16 @@ export function SettingsDialog({
           <div className="section-title">Обновления</div>
           <label className="checkbox"><input type="checkbox" checked={settings.updates?.enabled !== false} onChange={(e) => patch({ updates: { enabled: e.target.checked } })} />Следить за обновлениями</label>
           <label className="checkbox"><input type="checkbox" checked={settings.updates?.checkOnStart !== false} onChange={(e) => patch({ updates: { checkOnStart: e.target.checked } })} />Проверять при каждом запуске</label>
+          <div className="flex" style={{ marginTop: 6 }}>
+            <button className="btn sm" onClick={async () => {
+              setUpdMsg('Проверяю…');
+              try {
+                const r: any = await api.updater.check();
+                setUpdMsg(r?.available ? `Доступна версия ${r.version}` : 'Установлена последняя версия' + (r?.latest ? ' (' + r.latest + ')' : ''));
+              } catch (e) { setUpdMsg('Ошибка: ' + errText(e)); }
+            }}><Icon name="refresh" size={12} />Проверить сейчас</button>
+            {updMsg && <span className="hint">{updMsg}</span>}
+          </div>
           <div className="grid2" style={{ marginTop: 12 }}>
             <Field label="Проверка ключа сервера">
               <select className="input" value={settings.knownHostsPolicy} onChange={(e) => patch({ knownHostsPolicy: e.target.value })}>

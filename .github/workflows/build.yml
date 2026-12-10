@@ -140,8 +140,8 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(release/*arm64.dmg)
-          if [ ${#files[@]} -eq 0 ]; then echo "no arm64 dmg found"; ls -lh release; exit 1; fi
+          files=(release/*.dmg)
+          if [ ${#files[@]} -eq 0 ]; then echo "no dmg found"; ls -lh release; exit 1; fi
           echo "uploading: ${files[*]}"
           ls -lh "${files[@]}"
           if command -v gh >/dev/null 2>&1; then

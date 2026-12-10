@@ -109,7 +109,8 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       // Ctrl+K — очистка экрана терминала
       if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key || '').toLowerCase() === 'k') {
         swallow();
-        term.clear();
+        // Ctrl+L даёт шеллу очистить экран и перерисовать приглашение
+        send('');
         term.focus();
         return false;
       }
