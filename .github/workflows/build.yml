@@ -8,9 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       build_mac:
-        description: 'Собрать macOS (нужен доступный macOS-раннер)'
+        description: 'Собрать macOS'
         type: boolean
-        default: false
+        default: true
+      mac_runner:
+        description: 'Где собирать macOS: self-hosted (свой Mac) или hosted (macos-14)'
+        type: choice
+        options: [self-hosted, hosted]
+        default: self-hosted
 
 concurrency:
   group: build-${{ github.ref }}
@@ -85,8 +90,10 @@ jobs:
             release/latest*.yml
 
   build-mac:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_mac
-    runs-on: macos-14
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.build_mac)
+    # свой Mac: метки по умолчанию [self-hosted, macOS]; hosted — раннер GitHub macos-14
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.mac_runner == 'hosted') && 'macos-14' || 'self-hosted' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -101,10 +108,16 @@ jobs:
       - name: Build renderer
         run: npm run build
 
-      - name: Package dmg + zip
+      - name: Package dmg + zip (ad-hoc подпись через afterSign)
         run: npx electron-builder --mac dmg zip --x64 --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Verify app signature
+        run: |
+          APP="release/mac-arm64/RootPane.app"
+          codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Identifier=|Signature=" || true
+          codesign --verify --deep --strict "$APP"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -131,3 +144,22 @@ jobs:
         with:
           files: artifacts/**/*
           generate_release_notes: true
+
+  # dmg прикрепляется к тому же релизу, когда mac-сборка завершилась успешно;
+  # Windows/Linux релиз при этом не ждёт macOS.
+  release-mac:
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build-mac.result == 'success'
+    needs: build-mac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rootpane-mac
+          path: artifacts
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          generate_release_notes: false
