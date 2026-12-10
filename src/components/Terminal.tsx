@@ -7,6 +7,7 @@ import { Icon } from '../lib/icons';
 import { api } from '../api';
 import { applySuggestion, suggest, Suggestion } from '../lib/suggest';
 import { TemplatesMenu, ScopedTemplate, TemplatesHandle } from './TemplatesMenu';
+import { QuickCommands } from './QuickCommands';
 import { resolveRemote } from '../lib/uri';
 import { matchSpec } from '../lib/keys';
 import { Connection } from '../types';
@@ -22,10 +23,12 @@ type Props = {
   homePath?: string;
   templates?: ScopedTemplate[];
   onManageTemplates?: () => void;
+  quickOpen?: boolean;
+  onToggleQuick?: () => void;
   onClose: () => void;
 };
 
-export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, onClose }: Props) {
+export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -36,6 +39,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
   const tplRef = useRef<TemplatesHandle | null>(null);
   const cwdRef = useRef(homePath || '~');
   const dirsRef = useRef<string[]>([]);
+  const sugTimer = useRef<any>(null);
 
   const [sugg, setSugg] = useState<Suggestion[]>([]);
   const [sel, setSel] = useState(0);
@@ -99,7 +103,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
     termRef.current = term;
     fitRef.current = fit;
 
-    const send = (d: string) => api.ssh.shellWrite(sessionId, d);
+    const send = (d: string) => { api.ssh.shellWriteFast(sessionId, d); };
 
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== 'keydown') return true;
@@ -268,13 +272,14 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       else if (data === '\t') { return; }
       else if (data.startsWith('\x1b')) { return; }
       else if (!/[\x00-\x1f]/.test(data)) lineRef.current = line + data;
+      if (sugTimer.current) clearTimeout(sugTimer.current);
       if (lineRef.current.length >= 1 && lineRef.current.length <= 200) {
-        const items = suggest(lineRef.current, {
-          history,
-          templates: templatesRef.current,
-          dirs
-        });
-        setSugg(items); selRef.current = 0; setSel(0);
+        const line = lineRef.current;
+        sugTimer.current = setTimeout(() => {
+          if (lineRef.current !== line) return;
+          const items = suggest(line, { history, templates: templatesRef.current, dirs: dirsRef.current });
+          setSugg(items); selRef.current = 0; setSel(0);
+        }, 35);
       }
     });
 
@@ -297,6 +302,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
     ro.observe(hostRef.current);
 
     return () => {
+      if (sugTimer.current) clearTimeout(sugTimer.current);
       ro.disconnect();
       offData();
       offClosed();
@@ -349,11 +355,23 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
           onManage={onManageTemplates}
           onPick={(t, send) => (send ? runTemplate(t.command) : insertTemplate(t.command))}
         />
+        <button className={'icon-btn sm' + (quickOpen ? ' active' : '')} title={quickOpen ? 'Скрыть быстрые команды' : 'Быстрые команды'} onClick={() => onToggleQuick?.()}>
+          <Icon name="sparkles" size={13} />
+        </button>
         <button className="tpl-chip" title="Подсказки по Tab" onClick={() => { const t = termRef.current as any; t?.__openSug?.(); }}>
           <Icon name="info" size={11} />Tab
         </button>
       </div>
-      <div className="term-xterm" ref={hostRef} onClick={() => termRef.current?.focus()} />
+      <div className="term-main">
+        <div className="term-xterm" ref={hostRef} onClick={() => termRef.current?.focus()} />
+        <QuickCommands
+          templates={templates}
+          open={!!quickOpen}
+          onHide={() => onToggleQuick?.()}
+          onManage={onManageTemplates}
+          onPick={(t, sendNow) => (sendNow ? runTemplate(t.command) : insertTemplate(t.command))}
+        />
+      </div>
       {sugg.length > 0 && (
         <div className="sugg-pop">
           {sugg.map((s, i) => (

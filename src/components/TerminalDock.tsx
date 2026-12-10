@@ -32,7 +32,11 @@ export function TerminalDock({
   templates,
   shellName = 'Терминал',
   globalTemplates = [],
+  localTemplates = [],
   onManageTemplates,
+  onManageLocalTemplates,
+  quickOpen = false,
+  onToggleQuick,
   onCollapse
 }: {
   sessions: TerminalSession[];
@@ -48,7 +52,11 @@ export function TerminalDock({
   templates: ScopedTemplate[];
   shellName?: string;
   globalTemplates?: ScopedTemplate[];
+  localTemplates?: ScopedTemplate[];
   onManageTemplates: (c: Connection) => void;
+  onManageLocalTemplates?: () => void;
+  quickOpen?: boolean;
+  onToggleQuick?: () => void;
   onCollapse: () => void;
 }) {
   const dragRef = React.useRef<{ startY: number; startH: number } | null>(null);
@@ -144,7 +152,10 @@ export function TerminalDock({
                 initialCwd={s.cwd}
                 shellName={s.shellName}
                 flavor={s.flavor}
-                templates={globalTemplates}
+                templates={localTemplates}
+                quickOpen={quickOpen}
+                onToggleQuick={onToggleQuick}
+                onManageTemplates={onManageLocalTemplates}
                 theme={theme}
                 fontSize={settings.terminal.fontSize}
                 fontFamily={settings.terminal.fontFamily}
@@ -162,6 +173,8 @@ export function TerminalDock({
                 cursorBlink={settings.terminal.cursorBlink}
                 homePath={s.homePath}
                 templates={templates}
+                quickOpen={quickOpen}
+                onToggleQuick={onToggleQuick}
                 onManageTemplates={() => onManageTemplates(s.connection as Connection)}
                 onClose={() => onClose(s.id)}
               />

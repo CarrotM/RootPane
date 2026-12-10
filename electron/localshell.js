@@ -7,6 +7,7 @@ const path = require('path');
 const platform = require('./platform');
 
 const sessions = new Map();
+const completeCache = new Map();
 let seq = 0;
 
 const LINUX_SHIM = String.raw`
@@ -165,6 +166,9 @@ function run({ cwd, command, timeout = 120000 }) {
 /** Bash-style path completion inside a local directory. */
 async function complete({ cwd, prefix }) {
   const raw = String(prefix || '');
+  const cacheKey = String(cwd || '') + '|' + raw;
+  const hit = completeCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 1200) return hit.items;
   const cut = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf(String.fromCharCode(92)));
   let dirPart = cut >= 0 ? raw.slice(0, cut + 1) : '';
   if (dirPart === '~/' || dirPart === '~') dirPart = os.homedir() + '/';
@@ -182,6 +186,8 @@ async function complete({ cwd, prefix }) {
     if (out.length >= 200) break;
   }
   out.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
+  if (completeCache.size > 50) completeCache.clear();
+  completeCache.set(cacheKey, { at: Date.now(), items: out });
   return out;
 }
 

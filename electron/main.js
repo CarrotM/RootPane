@@ -501,6 +501,8 @@ app.whenReady().then(() => {
     return res;
   });
   handle('ssh:shellWrite', (id, data) => { ssh.shellWrite(id, data); return true; });
+  // быстрый путь для каждого нажатия клавиши: без invoke/ответа
+  ipcMain.on('ssh:shellWriteFast', (_e, id, data) => { try { ssh.shellWrite(id, data); } catch (_) {} });
   handle('ssh:shellResize', (id, cols, rows) => { ssh.shellResize(id, cols, rows); return true; });
   handle('ssh:shellClose', (id) => { ssh.shellClose(id); return true; });
   handle('ssh:shellData', (id) => ssh.shellSessions.get(id) ? true : false);
@@ -556,6 +558,7 @@ app.whenReady().then(() => {
     return r;
   });
   handle('local:write', (id, data) => localshell.write(id, data));
+  ipcMain.on('local:writeFast', (_e, id, data) => { try { localshell.write(id, data); } catch (_) {} });
   handle('local:interrupt', (id) => localshell.interrupt(id));
   handle('local:run', (opts) => localshell.run(opts));
   handle('local:complete', (opts) => localshell.complete(opts));

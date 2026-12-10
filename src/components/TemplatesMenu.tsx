@@ -2,7 +2,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, use
 import { Icon } from '../lib/icons';
 import { Template } from '../types';
 
-export type ScopedTemplate = Template & { scope: 'global' | 'profile'; scopeLabel?: string };
+export type ScopedTemplate = Template & { scope: 'global' | 'profile' | 'local'; scopeLabel?: string };
 
 export type TemplatesHandle = { open: () => void; close: () => void; isOpen: () => boolean };
 

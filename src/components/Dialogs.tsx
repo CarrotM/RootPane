@@ -645,6 +645,17 @@ export function ConnectionDialog({
               set({ templates: next });
             }}
           />
+          <input
+            className="input"
+            style={{ width: 100, flex: '0 0 100px' }}
+            value={t.group || ''}
+            placeholder="Группа"
+            onChange={(e) => {
+              const next = [...c.templates];
+              next[i] = { ...t, group: e.target.value };
+              set({ templates: next });
+            }}
+          />
           <div style={{ width: 104, flex: '0 0 104px' }}>
             <HotkeyInput
               value={t.hotkey}

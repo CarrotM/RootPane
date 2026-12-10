@@ -7,6 +7,7 @@ import { api } from '../api';
 import { suggest, Suggestion } from '../lib/suggest';
 import { TemplatesMenu, ScopedTemplate, TemplatesHandle } from './TemplatesMenu';
 import { matchSpec } from '../lib/keys';
+import { QuickCommands } from './QuickCommands';
 
 const DARK = {
   background: '#0a0d12', foreground: '#dfe5ee', cursor: '#5b9dff', cursorAccent: '#0a0d12',
@@ -21,6 +22,8 @@ export function LocalTerminal({
   flavor = 'powershell',
   templates = [],
   onManageTemplates,
+  quickOpen = false,
+  onToggleQuick,
   theme,
   fontSize,
   fontFamily,
@@ -33,6 +36,8 @@ export function LocalTerminal({
   flavor?: 'powershell' | 'posix';
   templates?: ScopedTemplate[];
   onManageTemplates?: () => void;
+  quickOpen?: boolean;
+  onToggleQuick?: () => void;
   theme: 'dark' | 'light';
   fontSize: number;
   fontFamily: string;
@@ -54,6 +59,7 @@ export function LocalTerminal({
   const navRef = useRef(false);
   const tplRef = useRef<TemplatesHandle | null>(null);
   const actionsRef = useRef<{ run: (c: string) => void; insert: (t: string) => void } | null>(null);
+  const sugTimer = useRef<any>(null);
   const templatesRef = useRef<ScopedTemplate[]>(templates);
   templatesRef.current = templates;
   const [sel, setSelState] = useState(0);
@@ -80,7 +86,7 @@ export function LocalTerminal({
     termRef.current = term;
     fitRef.current = fit;
 
-    const send = (d: string) => api.local.write(sessionId, d).catch(() => {});
+    const send = (d: string) => { api.local.writeFast(sessionId, d); };
     const write = (text: string) => {
       term.write(text);
       if (text.length) atStartRef.current = /[\r\n]$/.test(text);
@@ -309,10 +315,14 @@ export function LocalTerminal({
       lineRef.current += data;
       term.write(data);
       atStartRef.current = false;
+      if (sugTimer.current) clearTimeout(sugTimer.current);
       if (lineRef.current.length >= 1 && lineRef.current.length < 60) {
-        const list = suggest(lineRef.current, { history: histRef.current, templates: [], dirs: [] });
-        setSugList(list);
-        setSel(0);
+        const line = lineRef.current;
+        sugTimer.current = setTimeout(() => {
+          if (lineRef.current !== line) return;
+          setSugList(suggest(line, { history: histRef.current, templates: [], dirs: [] }));
+          setSel(0);
+        }, 35);
       } else setSugList([]);
     });
 
@@ -321,6 +331,7 @@ export function LocalTerminal({
     const t = setTimeout(() => { if (lineRef.current === '') writePrompt(); }, 2000);
 
     return () => {
+      if (sugTimer.current) clearTimeout(sugTimer.current);
       clearTimeout(t);
       ro.disconnect();
       offData();
@@ -359,11 +370,23 @@ export function LocalTerminal({
             else actionsRef.current?.insert(t.command);
           }}
         />
+        <button className={'icon-btn sm' + (quickOpen ? ' active' : '')} title={quickOpen ? 'Скрыть быстрые команды' : 'Быстрые команды'} onClick={() => onToggleQuick?.()}>
+          <Icon name="sparkles" size={13} />
+        </button>
         <button className="tpl-chip" title="Tab — дополнение пути">
           <Icon name="info" size={11} />Tab — дополнение пути
         </button>
       </div>
-      <div className="term-xterm" ref={hostRef} onClick={() => termRef.current?.focus()} />
+      <div className="term-main">
+        <div className="term-xterm" ref={hostRef} onClick={() => termRef.current?.focus()} />
+        <QuickCommands
+          templates={templates}
+          open={!!quickOpen}
+          onHide={() => onToggleQuick?.()}
+          onManage={onManageTemplates}
+          onPick={(t, sendNow) => { const a = actionsRef.current; if (a) { if (sendNow) a.run(t.command); else a.insert(t.command); } }}
+        />
+      </div>
       {sug.length > 0 && (
         <div className="sugg-pop">
           {sug.slice(0, 10).map((s, i) => (

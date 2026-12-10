@@ -14,7 +14,7 @@ export type Entry = {
   synthetic?: boolean;
 };
 
-export type Template = { id: string; name: string; command: string; autoSend?: boolean; hotkey?: string };
+export type Template = { id: string; name: string; command: string; autoSend?: boolean; hotkey?: string; group?: string };
 
 export type Bookmark = {
   groupId?: string;
@@ -76,6 +76,7 @@ export type Connection = {
   defaultPath?: string;
   color?: string;
   templates: Template[];
+  localTemplates?: Template[];
   proxyJump?: string;
   sudoPassword?: string;
   groupId?: string;
@@ -114,6 +115,7 @@ export type Settings = {
   updates?: { enabled: boolean; checkOnStart: boolean };
   connections: Connection[];
   templates: Template[];
+  localTemplates?: Template[];
   keys: Record<string, string>;
   bookmarks: Bookmark[];
   connectionGroups?: { id: string; name: string; color?: string }[];

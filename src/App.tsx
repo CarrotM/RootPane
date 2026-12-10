@@ -52,7 +52,7 @@ type DialogState =
   | { type: 'conn'; initial?: Connection | null }
   | { type: 'connections' }
   | { type: 'sshconfig' }
-  | { type: 'settings' }
+  | { type: 'settings'; tab?: string }
   | { type: 'search' }
   | { type: 'bookmark'; initial?: Bookmark | null }
   | { type: 'help' }
@@ -161,7 +161,8 @@ export default function App() {
 
   const fetchInto = useCallback(async (paneId: 'left' | 'right', tabId: string, uri: string) => {
     try {
-      const res = await api.fs.list(uri);
+      const tabBefore = (panesRef.current && panesRef.current[paneId].tabs.find((t) => t.id === tabId)) || null;
+      const res = await api.fs.list(uri, { sudo: !!(tabBefore && tabBefore.sudo) });
       const sess = sessionsRef.current.find((s) => s.id === parseUri(res.uri).sessionId);
       const hasParent = parentUri(res.uri || uri) && parentUri(res.uri || uri) !== (res.uri || uri);
       const resolved = res.uri || uri;
@@ -509,6 +510,13 @@ export default function App() {
     patchSettings({ connectionGroups: next });
   };
 
+  const reorderConnections = (ids: string[]) => {
+    const byId = new Map((settingsRef.current.connections || []).map((c) => [c.id, c]));
+    const next = ids.map((id) => byId.get(id)).filter(Boolean);
+    for (const c of settingsRef.current.connections || []) if (!ids.includes(c.id)) next.push(c);
+    patchSettings({ connections: next });
+  };
+
   const reorderBookmarks = async (ids: string[]) => {
     const byId = new Map(settings.bookmarks.map((b: any) => [b.id, b]));
     const next = ids.map((id) => byId.get(id)).filter(Boolean);
@@ -590,6 +598,11 @@ export default function App() {
     setActiveTerm((cur) => (cur === id ? null : cur));
   };
 
+  const localTemplates: ScopedTemplate[] = useMemo(() => {
+    const glob = (settings.templates || []).map((t) => ({ ...t, scope: 'global' as const }));
+    const loc = (settings.localTemplates || []).map((t) => ({ ...t, scope: 'local' as const }));
+    return [...glob, ...loc];
+  }, [settings.templates, settings.localTemplates]);
   const activeTermConn = terminals.find((t) => t.id === activeTerm)?.connection;
   const mergedTemplates: ScopedTemplate[] = useMemo(() => {
     const glob = (settings.templates || []).map((t) => ({ ...t, scope: 'global' as const }));
@@ -846,6 +859,7 @@ export default function App() {
     if (tab.sudo) {
       await api.ssh.sudoDrop(tab.sessionId).catch(() => {});
       updateTab(activePane, tab.id, { sudo: false });
+      setTimeout(refreshBoth, 40);
       toast('info', 'sudo выключен');
       return;
     }
@@ -854,6 +868,7 @@ export default function App() {
     if (conn?.sudoPassword) {
       await api.ssh.sudoSet({ sessionId: tab.sessionId, password: conn.sudoPassword });
       updateTab(activePane, tab.id, { sudo: true });
+      setTimeout(refreshBoth, 40);
       toast('ok', 'sudo включён (пароль из профиля)', 'sudo');
       return;
     }
@@ -865,7 +880,8 @@ export default function App() {
       await api.ssh.sudoSet({ sessionId: tab.sessionId, password });
       updateTab(activePane, tab.id, { sudo: true });
       setDialog(null);
-      toast('ok', 'sudo включён — запись, удаление и команды идут через root', 'sudo');
+      setTimeout(refreshBoth, 40);
+      toast('ok', 'sudo включён — чтение каталогов, запись и команды идут через root', 'sudo');
     } catch (e) {
       toast('error', errText(e));
     }
@@ -1326,6 +1342,7 @@ export default function App() {
             onToggleSessions={() => patchSettings({ ui: { sessionsCollapsed: !settings.ui.sessionsCollapsed } })}
             onDeleteGroup={deleteGroup}
             onEditGroup={(g) => setDialog({ type: 'group', initial: g })}
+            onReorderConnections={reorderConnections}
             onReorderGroups={reorderGroups}
             onCreateGroup={() => setDialog({ type: 'group' })}
             width={settings.ui.sidebarWidth || 236}
@@ -1397,7 +1414,11 @@ export default function App() {
               templates={mergedTemplates}
               shellName={info?.supports?.shellName}
               globalTemplates={(settings.templates || []).map((t) => ({ ...t, scope: 'global' as const }))}
+              localTemplates={localTemplates}
               onManageTemplates={(c) => setDialog({ type: 'templates', connection: c })}
+              onManageLocalTemplates={() => setDialog({ type: 'settings', tab: 'templates' })}
+              quickOpen={!!(settings.ui as any).quickPanelOpen}
+              onToggleQuick={() => patchSettings({ ui: { quickPanelOpen: !(settings.ui as any).quickPanelOpen } })}
               onCollapse={() => setTermOpen(false)}
             />
             </div>
@@ -1522,6 +1543,7 @@ export default function App() {
         <SettingsDialog
           settings={settings}
           info={info}
+          initialTab={dialog.tab}
           onPatch={patchSettings}
           onDataDir={async () => {
             const r = await api.settings.setDataDir();

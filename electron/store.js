@@ -24,10 +24,12 @@ const DEFAULTS = {
     dateFormat: 'short',
     layout: 'dual',
     restoreTabs: false,
+    quickPanelOpen: true,
     sidebarWidth: 236
   },
   editor: { fontSize: 13, wordWrap: true, tabSize: 4, autoSave: false, maxSizeMb: 12 },
   terminal: { fontSize: 13, fontFamily: 'Cascadia Mono, Consolas, monospace', cursorBlink: true, restore: true, sessions: [] },
+  localTemplates: [],
   updates: { enabled: true, checkOnStart: true },
   viewer: { pageSizeKb: 256, csvHeader: true, csvDelimiter: 'auto' },
   sync: { folder: '' },
@@ -60,6 +62,7 @@ function normTemplate(t) {
     id: (t && t.id) || uid('t_'),
     name: (t && t.name) || '',
     command: (t && t.command) || '',
+    group: (t && t.group) || '',
     hotkey: (t && t.hotkey) || '',
     autoSend: !(t && t.autoSend === false)
   };
@@ -263,7 +266,11 @@ class Store {
       sudoPassword: src.sudoPassword !== undefined ? src.sudoPassword : (prev.sudoPassword || ''),
       groupId: src.groupId !== undefined ? src.groupId : (prev.groupId || '')
     };
-    this.cache.connections = this.get().connections.filter((x) => x.id !== c.id).concat([c]);
+    // сохраняем позицию профиля: иначе сохранение настроек сбрасывает порядок внутри групп
+    const list = this.get().connections.slice();
+    const at = list.findIndex((x) => x.id === c.id);
+    if (at >= 0) list[at] = c; else list.push(c);
+    this.cache.connections = list;
     this.save();
     return c;
   }
@@ -276,6 +283,11 @@ class Store {
   /* -------- templates -------- */
   saveTemplate(t, scope) {
     const item = normTemplate(t);
+    if (scope === 'local' || (scope && scope.local)) {
+      this.cache.localTemplates = (this.get().localTemplates || []).filter((x) => x.id !== item.id).concat([item]);
+      this.save();
+      return item;
+    }
     if (scope && scope.connectionId) {
       const conn = this.get().connections.find((c) => c.id === scope.connectionId);
       if (conn) conn.templates = conn.templates.filter((x) => x.id !== item.id).concat([item]);
@@ -288,6 +300,11 @@ class Store {
   }
 
   removeTemplate(id, scope) {
+    if (scope === 'local' || (scope && scope.local)) {
+      this.cache.localTemplates = (this.get().localTemplates || []).filter((x) => x.id !== id);
+      this.save();
+      return true;
+    }
     if (scope && scope.connectionId) {
       const conn = this.get().connections.find((c) => c.id === scope.connectionId);
       if (conn) conn.templates = conn.templates.filter((x) => x.id !== id);

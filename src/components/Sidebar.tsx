@@ -32,6 +32,7 @@ export function Sidebar({
   onToggleSessions,
   onDeleteGroup,
   onEditGroup,
+  onReorderConnections,
   onReorderGroups,
   allowNetDrive = true,
   width,
@@ -63,6 +64,7 @@ export function Sidebar({
   onToggleSessions: () => void;
   onDeleteGroup: (id: string) => void;
   onEditGroup: (g: { id: string; name: string; color?: string }) => void;
+  onReorderConnections: (ids: string[]) => void;
   onReorderGroups: (ids: string[]) => void;
   allowNetDrive?: boolean;
   width?: number;
@@ -207,7 +209,24 @@ export function Sidebar({
           </div>
           {settings.connections.length === 0 && <div className="side-empty">Добавьте профиль или импортируйте из ~/.ssh/config в настройках.</div>}
           {groupSections(settings.connections, (c, _i, groupColor) => (
-            <div key={c.id} className="side-item" onClick={() => onOpenConnection(c)} title={`${c.user}@${c.host}:${c.port}`}>
+            <div
+              key={c.id}
+              className="side-item"
+              draggable
+              onDragStart={(e) => { e.dataTransfer.setData('text/rp-conn', c.id); e.dataTransfer.effectAllowed = 'move'; }}
+              onDragOver={(e) => { if (e.dataTransfer.types.includes('text/rp-conn')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
+              onDrop={(e) => {
+                const from = e.dataTransfer.getData('text/rp-conn');
+                if (!from || from === c.id) return;
+                e.preventDefault();
+                const ids = settings.connections.map((x) => x.id).filter((id) => id !== from);
+                const at = ids.indexOf(c.id);
+                ids.splice(at < 0 ? ids.length : at, 0, from);
+                onReorderConnections(ids);
+              }}
+              onClick={() => onOpenConnection(c)}
+              title={`${c.user}@${c.host}:${c.port} — перетащите, чтобы изменить порядок`}
+            >
               <span className="ico" style={(c.color || groupColor) ? { color: c.color || groupColor } : undefined}><Icon name="server" size={15} /></span>
               <span className="lbl" style={(c.color || groupColor) ? { color: c.color || groupColor } : undefined}>{c.name || c.host}</span>
               <span className="side-actions">

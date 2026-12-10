@@ -111,6 +111,7 @@ contextBridge.exposeInMainWorld('api', {
     execOnce: (o) => call('ssh:execOnce', o),
     shellOpen: (c) => call('ssh:shellOpen', c),
     shellWrite: (id, d) => call('ssh:shellWrite', id, d),
+    shellWriteFast: (id, d) => { ipcRenderer.send('ssh:shellWriteFast', id, d); return Promise.resolve(true); },
     shellResize: (id, c, r) => call('ssh:shellResize', id, c, r),
     shellClose: (id) => call('ssh:shellClose', id),
     isAlive: (id) => call('ssh:shellData', id),
@@ -141,6 +142,7 @@ contextBridge.exposeInMainWorld('api', {
   local: {
     start: (o) => call('local:start', o),
     write: (id, d) => call('local:write', id, d),
+    writeFast: (id, d) => { ipcRenderer.send('local:writeFast', id, d); return Promise.resolve(true); },
     interrupt: (id) => call('local:interrupt', id),
     run: (o) => call('local:run', o),
     complete: (o) => call('local:complete', o),

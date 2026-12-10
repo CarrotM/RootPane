@@ -9,6 +9,7 @@ const store = require('./store');
 const textcodec = require('./textcodec');
 
 const sftpSessions = new Map();
+const completeCache = new Map();
 const shellSessions = new Map();
 let seq = 0;
 
@@ -193,6 +194,39 @@ async function sftpList(sessionId, dir) {
       mode: i.attrs.mode || 0,
       hidden: i.filename.startsWith('.')
     }));
+}
+
+/** Листинг каталога через sudo (SFTP-сессия не даёт root-доступ). */
+async function sudoList(sessionId, dir) {
+  const target = dir || '/';
+  const r = await sudoExec(sessionId,
+    `LC_ALL=C ls -lan --time-style=+%s -- ${shellQuote(target)} 2>/dev/null || LC_ALL=C ls -lan -- ${shellQuote(target)}`,
+    null);
+  if (r.code) throw new Error(r.stderr || 'sudo ls: код ' + r.code);
+  const out = [];
+  for (const line of String(r.stdout || '').split(String.fromCharCode(10))) {
+    if (!line || /^total\s/.test(line)) continue;
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 6) continue;
+    const mode = parts[0];
+    if (!/^[-dlbcps]/.test(mode)) continue;
+    const size = Number(parts[4]) || 0;
+    const mtime = /^\d+$/.test(parts[5]) ? Number(parts[5]) * 1000 : 0;
+    let name = parts.slice(6).join(' ');
+    if (mode[0] === 'l') name = name.split(' -> ')[0];
+    if (!name || name === '.' || name === '..') continue;
+    out.push({
+      name,
+      path: (target.replace(/\/$/, '') || '') + '/' + name,
+      isDir: mode[0] === 'd',
+      isLink: mode[0] === 'l',
+      size,
+      mtime,
+      mode: 0,
+      hidden: name.startsWith('.')
+    });
+  }
+  return out;
 }
 
 async function sftpResolve(sessionId, p) {
@@ -579,6 +613,9 @@ async function chownPath(sessionId, paths, owner, opts = {}) {
 /** bash-like completion over SFTP */
 async function complete(sessionId, cwd, prefix, home) {
   const raw = String(prefix || '');
+  const cacheKey = sessionId + '|' + String(cwd || '') + '|' + raw;
+  const hit = completeCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 800) return hit.items;
   const cut = Math.max(raw.lastIndexOf('/'));
   const dirPart = cut >= 0 ? raw.slice(0, cut + 1) : '';
   const base = cut >= 0 ? raw.slice(cut + 1) : raw;
@@ -597,11 +634,13 @@ async function complete(sessionId, cwd, prefix, home) {
     if (out.length >= 200) break;
   }
   out.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
+  if (completeCache.size > 80) completeCache.clear();
+  completeCache.set(cacheKey, { at: Date.now(), items: out });
   return out;
 }
 
 module.exports = {
-  connect, resolveConnection, sftpConnect, sftpClose, sftpList, sftpResolve, sftpStatPath, sftpReadText,
+  connect, resolveConnection, sftpConnect, sftpClose, sftpList, sudoList, sftpResolve, sftpStatPath, sftpReadText,
   sftpReadBinary,  sftpWriteText, sftpMkdir, sftpRemove, sftpRename, upload, download, putFile, remoteCopy, sftpExec, shellOpen, shellWrite,
   sudoExec, sudoWriteFile, sudoRemove, sudoMkdir, sudoRename, sudoRead,
   chmodPath, chownPath, complete,

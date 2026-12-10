@@ -103,7 +103,8 @@ async function list(uri, opts = {}) {
   } else if (d.kind === 'sftp') {
     const real = await ssh.sftpResolve(d.sessionId, d.path);
     resolvedPath = sftpUri(d.sessionId, real);
-    const items = await ssh.sftpList(d.sessionId, real);
+    // в режиме sudo каталоги читаются через root, иначе /var/log/apache2 недоступен
+    const items = opts.sudo ? await ssh.sudoList(d.sessionId, real) : await ssh.sftpList(d.sessionId, real);
     entries = items.map((e) => ({ ...e, uri: sftpUri(d.sessionId, e.path), ext: path.posix.extname(e.name).slice(1).toLowerCase(), archive: archive.isArchive(e.name) && !e.isDir }));
   } else {
     resolvedPath = d.uri;

@@ -125,7 +125,7 @@ export function ProfileTemplatesDialog({
 }) {
   const [templates, setTemplates] = useState<Template[]>(connection.templates || []);
   const [q, setQ] = useState('');
-  const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean; hotkey?: string }>({ name: '', command: '', autoSend: true, hotkey: '' });
+  const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean; hotkey?: string; group?: string }>({ name: '', command: '', autoSend: true, hotkey: '', group: '' });
   const [err, setErr] = useState('');
 
   const list = templates.filter((t) => !q.trim() || (t.name + ' ' + t.command).toLowerCase().includes(q.trim().toLowerCase()));
@@ -133,10 +133,10 @@ export function ProfileTemplatesDialog({
   const save = async () => {
     if (!draft.command.trim()) return;
     try {
-      const t: Template = { id: draft.id || 't_' + Date.now().toString(36), name: draft.name.trim() || draft.command.slice(0, 30), command: draft.command.trim(), autoSend: draft.autoSend, hotkey: draft.hotkey || '' };
+      const t: Template = { id: draft.id || 't_' + Date.now().toString(36), name: draft.name.trim() || draft.command.slice(0, 30), command: draft.command.trim(), autoSend: draft.autoSend, hotkey: draft.hotkey || '', group: (draft.group || '').trim() };
       const saved = await api.template.save(t, { connectionId: connection.id });
       setTemplates((prev) => [...prev.filter((x) => x.id !== saved.id), saved]);
-      setDraft({ name: '', command: '', autoSend: true, hotkey: '' });
+      setDraft({ name: '', command: '', autoSend: true, hotkey: '', group: '' });
       setErr('');
     } catch (e) { setErr(errText(e)); }
   };
@@ -159,7 +159,7 @@ export function ProfileTemplatesDialog({
           <div className="lb-item" key={t.id}>
             <span className={'tpl-mode ' + (t.autoSend !== false ? 'auto' : 'insert')}><Icon name={t.autoSend !== false ? 'play' : 'edit'} size={10} /></span>
             <span className="grow"><b style={{ fontWeight: 550 }}>{t.name}</b><span className="sub" style={{ marginLeft: 8 }}>{t.command}</span></span>
-            <button className="icon-btn sm" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false, hotkey: t.hotkey || '' })}><Icon name="edit" size={12} /></button>
+            <button className="icon-btn sm" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false, hotkey: t.hotkey || '', group: t.group || '' })}><Icon name="edit" size={12} /></button>
             <button className="icon-btn sm danger" onClick={async () => {
               await api.template.remove(t.id, { connectionId: connection.id });
               setTemplates((prev) => prev.filter((x) => x.id !== t.id));
@@ -178,6 +178,9 @@ export function ProfileTemplatesDialog({
         </Field>
         <Field label="Хоткей (в фокусе терминала)">
           <HotkeyInput value={draft.hotkey} onChange={(v) => setDraft({ ...draft, hotkey: v })} />
+        </Field>
+        <Field label="Группа">
+          <input className="input" value={draft.group || ''} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder="например: Laravel" />
         </Field>
       </div>
       {err && <div className="field-error">{err}</div>}
