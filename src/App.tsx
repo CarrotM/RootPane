@@ -632,7 +632,7 @@ export default function App() {
   const activeTermConn = terminals.find((t) => t.id === activeTerm)?.connection;
   const mergedTemplates: ScopedTemplate[] = useMemo(() => {
     const glob = (settings.templates || []).map((t) => ({ ...t, scope: 'global' as const }));
-    const prof = (activeTermConn?.templates || []).map((t) => ({ ...t, scope: 'profile' as const }));
+    const prof = (activeTermConn?.templates || []).map((t) => ({ ...t, scope: 'profile' as const, connectionId: activeTermConn.id }));
     return [...glob, ...prof];
   }, [settings.templates, activeTermConn]);
 
@@ -1689,7 +1689,7 @@ export default function App() {
           groups={[...new Set([...(settings.templates || []), ...(settings.localTemplates || [])].map((t: any) => t.group).filter(Boolean))]}
           onClose={() => setDialog(null)}
           onSave={async (t: any) => {
-            await api.template.save(t, t.scope === 'local' ? 'local' : null);
+            await api.template.save(t, t.scope === 'local' ? 'local' : (t.scope === 'profile' && t.connectionId ? { connectionId: t.connectionId } : null));
             setSettings(await api.settings.get());
             setDialog(null);
             toast('ok', 'Команда сохранена');

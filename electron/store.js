@@ -180,7 +180,14 @@ class Store {
     }
     this.cache = deepMerge(DEFAULTS, data || {});
     try {
-      const secrets = JSON.parse(fs.readFileSync(this.secretsPath(), 'utf8'));
+      let rawSecrets = null;
+      try { rawSecrets = fs.readFileSync(this.secretsPath(), 'utf8'); } catch (_) {}
+      if (!rawSecrets) {
+        for (const old of [path.join(this.userData || '', 'local-secrets.json'), path.join(this.dataDir || '', 'local-secrets.json')]) {
+          try { rawSecrets = fs.readFileSync(old, 'utf8'); break; } catch (_) {}
+        }
+      }
+      const secrets = rawSecrets ? JSON.parse(rawSecrets) : null;
       if (secrets && typeof secrets.syncthingApiKey === 'string' && secrets.syncthingApiKey) {
         if (!this.cache.syncthing) this.cache.syncthing = { ...DEFAULTS.syncthing };
         this.cache.syncthing.apiKey = secrets.syncthingApiKey;
@@ -232,7 +239,10 @@ class Store {
   }
 
   secretsPath() {
-    return path.join(this.userData || this.dataDir, 'local-secrets.json');
+    // всегда вне синхронизируемой папки config.json
+    const dir = path.join(os.homedir(), '.rootpane');
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
+    return path.join(dir, 'secrets.json');
   }
 
   save() {
