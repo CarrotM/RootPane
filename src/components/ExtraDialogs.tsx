@@ -14,7 +14,7 @@ export function BookmarkDialog({
   onSave,
   onClose
 }: {
-  groups?: { id: string; name: string }[];
+  groups?: { id: string; name: string; parentId?: string }[];
   initial?: Bookmark | null;
   current: { kind: 'local' | 'sftp'; uri: string; connId?: string; path?: string; label: string };
   other?: { kind: 'local' | 'sftp'; uri: string; connId?: string; path?: string; label: string };
@@ -59,7 +59,7 @@ export function BookmarkDialog({
         <Field label="Группа" hint="Папка в списке избранного">
           <select className="input" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
             <option value="">— без группы —</option>
-            {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            {groups.map((g) => <option key={g.id} value={g.id}>{groupPath(groups, g.id)}</option>)}
           </select>
         </Field>
       )}
@@ -252,6 +252,21 @@ export function HelpDialog({ settings, onClose }: { settings: any; onClose: () =
 }
 
 
+
+/** "Родитель / Дочерняя / Внучка" для выпадающих списков групп. */
+function groupPath(groups: { id: string; name: string; parentId?: string }[], id: string): string {
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  const parts: string[] = [];
+  let cur = byId.get(id);
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    parts.unshift(cur.name);
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+  }
+  return parts.join(' / ');
+}
+
 const GROUP_COLORS = ['', '#5b9dff', '#4ee0a8', '#f5c76b', '#ff7b7b', '#c9a2ff', '#66e3d0', '#ff9ac0'];
 
 export function GroupDialog({ onSave, onClose, initial, scope = 'conn', parentId = '', groups = [] }: {
@@ -296,7 +311,7 @@ export function GroupDialog({ onSave, onClose, initial, scope = 'conn', parentId
         <Field label="Родительская группа" hint="пусто — группа верхнего уровня; вложенность любая">
           <select className="input" value={parent} onChange={(e) => setParent(e.target.value)}>
             <option value="">— верхний уровень —</option>
-            {groups.filter((g) => !descendants.has(g.id)).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            {groups.filter((g) => !descendants.has(g.id)).map((g) => <option key={g.id} value={g.id}>{groupPath(groups, g.id)}</option>)}
           </select>
         </Field>
       )}

@@ -412,8 +412,17 @@ export function ViewerOverlay({
               alt={name}
               onError={async () => {
                 try {
-                  const p = await api.fs.previewImage(uri);
-                  if (p && toFzUrl(p) !== mediaUrl) { setMediaUrl(toFzUrl(p)); return; }
+                  try {
+                    const p = await api.fs.previewImage(uri);
+                    if (p && toFzUrl(p) !== mediaUrl) { setMediaUrl(toFzUrl(p)); return; }
+                  } catch (_) {}
+                  try {
+                    const r = await api.fs.readBinary(uri);
+                    const ext = name.split('.').pop()!.toLowerCase();
+                    const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'svg' ? 'image/svg+xml' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : ext === 'avif' ? 'image/avif' : 'image/png';
+                    setMediaUrl('data:' + mime + ';base64,' + r.base64);
+                    return;
+                  } catch (_) {}
                   setImgFailed(true);
                 } catch (_) {
                   setImgFailed(true);

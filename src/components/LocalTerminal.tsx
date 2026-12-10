@@ -194,7 +194,15 @@ export function LocalTerminal({
       // F1 opens the quick-command palette with search
       if (ev.key === 'F1') {
         swallow();
-        tplRef.current?.open();
+        const r = hostRef.current?.getBoundingClientRect();
+        const t = termRef.current;
+        if (r && t && t.cols && t.rows) {
+          const cw = r.width / t.cols;
+          const ch = r.height / t.rows;
+          const x = r.left + t.buffer.active.cursorX * cw;
+          const y = r.top + (t.buffer.active.cursorY - t.buffer.active.viewportY + 1) * ch;
+          tplRef.current?.openAt(x, y);
+        } else tplRef.current?.open();
         return false;
       }
       if (items.length) {
@@ -399,6 +407,7 @@ export function LocalTerminal({
             if (sendNow) actionsRef.current?.run(t.command);
             else actionsRef.current?.insert(t.command);
           }}
+          onCloseFocus={() => termRef.current?.focus()}
         />
         <button className={'icon-btn sm' + (quickOpen ? ' active' : '')} title={quickOpen ? 'Скрыть быстрые команды' : 'Быстрые команды'} onClick={() => onToggleQuick?.()}>
           <Icon name="sparkles" size={13} />

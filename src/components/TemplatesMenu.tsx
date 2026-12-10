@@ -4,14 +4,15 @@ import { Template } from '../types';
 
 export type ScopedTemplate = Template & { scope: 'global' | 'profile' | 'local'; scopeLabel?: string };
 
-export type TemplatesHandle = { open: () => void; close: () => void; isOpen: () => boolean };
+export type TemplatesHandle = { open: () => void; openAt: (x: number, y: number) => void; close: () => void; isOpen: () => boolean };
 
 export const TemplatesMenu = forwardRef<TemplatesHandle, {
   templates: ScopedTemplate[];
   cwd: string;
   onPick: (t: ScopedTemplate, send: boolean) => void;
   onManage?: () => void;
-}>(function TemplatesMenu({ templates, cwd, onPick, onManage }, ref) {
+  onCloseFocus?: () => void;
+}>(function TemplatesMenu({ templates, cwd, onPick, onManage, onCloseFocus }, ref) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
@@ -19,9 +20,12 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
   const boxRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+  const anchorRef = useRef<{ x: number; y: number } | null>(null);
+  const closeAndFocus = () => { setOpen(false); onCloseFocus?.(); };
 
   useImperativeHandle(ref, () => ({
-    open: () => setOpen(true),
+    open: () => { anchorRef.current = null; setOpen(true); },
+    openAt: (x: number, y: number) => { anchorRef.current = { x, y }; setOpen(true); },
     close: () => setOpen(false),
     isOpen: () => open
   }), [open]);
@@ -37,12 +41,17 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
   useEffect(() => {
     if (open) {
       setQ(''); setSel(0);
-      const r = btnRef.current?.getBoundingClientRect();
-      if (r) {
-        const width = 520;
-        const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.right - width));
-        const bottom = Math.max(8, window.innerHeight - r.top + 6);
-        setPos({ left, bottom });
+      const width = 520;
+      const a = anchorRef.current;
+      if (a) {
+        setPos({ left: Math.max(8, Math.min(window.innerWidth - width - 8, a.x - 40)), bottom: Math.max(8, window.innerHeight - a.y + 8) });
+      } else {
+        const r = btnRef.current?.getBoundingClientRect();
+        if (r) {
+          const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.right - width));
+          const bottom = Math.max(8, window.innerHeight - r.top + 6);
+          setPos({ left, bottom });
+        }
       }
       setTimeout(() => inputRef.current?.focus(), 20);
     }
@@ -88,8 +97,8 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
                 if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(filtered.length - 1, s + 1)); }
                 else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
                 else if (e.key === 'Enter') { e.preventDefault(); run(filtered[sel]); }
-                else if (e.key === 'Escape') { e.preventDefault(); setOpen(false); }
-                else if (e.key === 'Tab') { e.preventDefault(); setOpen(false); }
+                else if (e.key === 'Escape') { e.preventDefault(); closeAndFocus(); }
+                else if (e.key === 'Tab') { e.preventDefault(); closeAndFocus(); }
               }}
             />
             <kbd className="key">Esc</kbd>

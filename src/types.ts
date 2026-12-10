@@ -115,7 +115,7 @@ export type Settings = {
   terminal: { fontSize: number; fontFamily: string; cursorBlink: boolean; restore?: boolean; sessions?: any[] };
   sync: { folder: string };
   viewer: { pageSizeKb: number; csvHeader: boolean; csvDelimiter: string };
-  external?: { enabled: boolean; command: string; extensions: string };
+  external?: { enabled: boolean; command: string; extensions: string; rules?: { id?: string; extensions: string; command: string }[] };
   syncthing: { enabled: boolean; url: string; apiKey: string; refreshSec: number };
   updates?: { enabled: boolean; checkOnStart: boolean };
   connections: Connection[];

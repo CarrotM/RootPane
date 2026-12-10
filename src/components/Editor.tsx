@@ -140,6 +140,8 @@ export function EditorOverlay({ uri, name, onClose, settings, theme, onSaved, on
 
   const isJsonDoc = /\.(json|jsonc|geojson)$/i.test(name);
   const isPhpDoc = /\.(php|phtml)$/i.test(name) || /blade\.php$/i.test(name);
+  const isConfDoc = /\.(conf|cfg|ini|htaccess)$/i.test(name) || /(^|\/)(apache2|httpd)\.conf$/i.test(name);
+  const isPyDoc = /\.py$/i.test(name);
 
   const formatDoc = async () => {
     const view = viewRef.current;
@@ -151,6 +153,16 @@ export function EditorOverlay({ uri, name, onClose, settings, theme, onSaved, on
         out = JSON.stringify(JSON.parse(text.replace(/^\uFEFF/, '')), null, 2);
       } else if (isPhpDoc) {
         out = await api.format.php(text);
+      } else if (isConfDoc || isPyDoc) {
+        const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+        const fixed = lines.map((l) => (isPyDoc ? l.replace(/\t/g, '    ') : l).replace(/[ \t]+$/, ''));
+        while (fixed.length && fixed[fixed.length - 1] === '') fixed.pop();
+        const compact: string[] = [];
+        for (const l of fixed) {
+          if (l === '' && compact[compact.length - 1] === '') continue;
+          compact.push(l);
+        }
+        out = compact.join('\n') + '\n';
       } else {
         setJsonError('Форматирование доступно для JSON и PHP');
         return;
@@ -221,7 +233,7 @@ export function EditorOverlay({ uri, name, onClose, settings, theme, onSaved, on
         <div className="doc-path">{uri}</div>
         <div className="spacer" />
         {(isJsonDoc || isPhpDoc) && (
-          <button className="btn sm" onClick={formatDoc} title="Форматировать (Alt+Shift+F)"><Icon name="braces" size={13} />{isPhpDoc ? 'PHP' : 'JSON'}</button>
+          <button className="btn sm" onClick={formatDoc} title="Форматировать (Alt+Shift+F)"><Icon name="braces" size={13} />{isPhpDoc ? 'PHP' : isJsonDoc ? 'JSON' : isPyDoc ? 'PY' : 'CONF'}</button>
         )}
         <select className="input" style={{ height: 26, width: 132, padding: '0 8px' }} value={encoding} onChange={(e) => reloadWithEncoding(e.target.value)} title="Кодировка файла (перечитать)">
           {['utf-8', 'windows-1251', 'koi8-r', 'iso-8859-5', 'windows-1252', 'utf-16le', 'utf-16be'].map((e) => <option key={e} value={e}>{e}</option>)}

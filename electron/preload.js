@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('api', {
     paste: () => call('app:paste'),
     occtWasm: () => call('occt:wasm'),
     openLogs: () => call('app:openLogs'),
+    installedApps: () => call('app:installedApps'),
+    pickApp: () => call('app:pickApp'),
     openExternal: (url) => call('shell:openExternal', url)
   },
   onSettingsExternal: (cb) => {

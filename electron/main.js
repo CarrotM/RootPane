@@ -119,6 +119,49 @@ async function previewImageFile(uri) {
   throw new Error('HEIC/HEIF не поддерживается системой — откройте файл внешним приложением');
 }
 
+
+async function installedApps() {
+  const out = [];
+  const push = (name, p) => { if (p) out.push({ name: String(name || '').trim() || p, path: p }); };
+  try {
+    if (process.platform === 'win32') {
+      const roots = [process.env['ProgramFiles'], process.env['ProgramFiles(x86)'], path.join(process.env.LOCALAPPDATA || '', 'Programs')].filter(Boolean);
+      for (const root of roots) {
+        const walk = async (dir, depth) => {
+          if (depth > 2 || out.length > 400) return;
+          let items = [];
+          try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch (_) { return; }
+          for (const it of items) {
+            const full = path.join(dir, it.name);
+            if (it.isDirectory()) await walk(full, depth + 1);
+            else if (/\.exe$/i.test(it.name) && !/unins|setup|update/i.test(it.name)) push(it.name.replace(/\.exe$/i, ''), full);
+          }
+        };
+        await walk(root, 0);
+      }
+      push('Блокнот', path.join(process.env.WINDIR || 'C:\Windows', 'notepad.exe'));
+    } else if (process.platform === 'darwin') {
+      for (const root of ['/Applications', '/System/Applications']) {
+        try {
+          for (const n of await fsp.readdir(root)) if (n.endsWith('.app')) push(n.replace(/\.app$/, ''), path.join(root, n));
+        } catch (_) {}
+      }
+    } else {
+      try {
+        for (const f of await fsp.readdir('/usr/share/applications')) {
+          if (!f.endsWith('.desktop')) continue;
+          const txt = await fsp.readFile(path.join('/usr/share/applications', f), 'utf8').catch(() => '');
+          const nm = /^Name=(.+)$/m.exec(txt);
+          const ex = /^Exec=(.+)$/m.exec(txt);
+          if (nm && ex) push(nm[1], ex[1].replace(/%[fFuUdDnNickvm]/g, '').trim());
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return out.slice(0, 500);
+}
+
 function createWindow() {
   const bounds = store.get().windowBounds || { width: 1400, height: 900 };
   win = new BrowserWindow({
@@ -255,6 +298,11 @@ app.whenReady().then(() => {
     }
   }));
   handle('app:minimizeToTray', () => true);
+  handle('app:installedApps', () => installedApps());
+  handle('app:pickApp', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openFile'] });
+    return r.canceled ? '' : r.filePaths[0];
+  });
   handle('app:openLogs', () => shell.openPath(app.getPath('userData')));
   handle('app:copy', (text) => { clipboard.writeText(String(text == null ? '' : text)); return true; });
   handle('app:paste', () => clipboard.readText());

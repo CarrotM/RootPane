@@ -77,6 +77,8 @@ export default function App() {
   const [terminals, setTerminals] = useState<TerminalSession[]>([]);
   const sessionPolicyRef = useRef<string>('');
   const [rememberConflict, setRememberConflict] = useState(false);
+  const [focusFlash, setFocusFlash] = useState('');
+  const focusFlashTimer = useRef<any>(null);
   const collapsedSectionsRef = useRef<string[]>([]);
   const [updateInfo, setUpdateInfo] = useState<any>(null);
   const [updateEvent, setUpdateEvent] = useState<any>(null);
@@ -967,12 +969,17 @@ export default function App() {
     if (e.isDir) { navigate(paneId, e.uri); return; }
     if (e.archive) { navigate(paneId, arcRoot(e.uri)); return; }
     const extCfg = settingsRef.current.external;
-    if (extCfg?.enabled && extCfg.command) {
+    if (extCfg?.enabled) {
       const ext = (e.name.split('.').pop() || '').toLowerCase();
-      const list = String(extCfg.extensions || '').split(/[,\s]+/).map((x) => x.trim().replace(/^\./, '').toLowerCase()).filter(Boolean);
-      if (list.includes('*') || list.includes(ext)) {
-        try { await api.fs.openWith(e.uri, extCfg.command); return; }
-        catch (err) { toast('error', errText(err), 'Внешний редактор'); }
+      const parseList = (v: string) => String(v || '').split(/[,\s]+/).map((x) => x.trim().replace(/^\./, '').toLowerCase()).filter(Boolean);
+      const rules = (extCfg.rules && extCfg.rules.length) ? extCfg.rules : [{ extensions: extCfg.extensions, command: extCfg.command }];
+      for (const rule of rules) {
+        if (!rule.command) continue;
+        const list = parseList(rule.extensions);
+        if (list.includes('*') || list.includes(ext)) {
+          try { await api.fs.openWith(e.uri, rule.command); return; }
+          catch (err) { toast('error', errText(err), 'Внешний редактор'); }
+        }
       }
     }
     try { await api.fs.open(e.uri); } catch (err) { toast('error', errText(err), 'Не удалось открыть файл'); }
@@ -1202,7 +1209,12 @@ export default function App() {
       if (!inTerminal && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (inTerminal) focusFileManager(); else focusTerminal();
+      const flash = (text: string) => {
+        setFocusFlash(text);
+        if (focusFlashTimer.current) clearTimeout(focusFlashTimer.current);
+        focusFlashTimer.current = setTimeout(() => setFocusFlash(''), 650);
+      };
+      if (inTerminal) { focusFileManager(); flash('Файловый менеджер'); } else { focusTerminal(); flash('Терминал'); }
     };
     // Ctrl+1..9 — switch tabs: pane tabs in the file manager, sessions inside the terminal
     const digitCapture = (e: KeyboardEvent) => {
@@ -1797,6 +1809,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {focusFlash && <div className="focus-flash">{focusFlash}</div>}
       <Toasts toasts={toasts} onClose={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     </div>
   );

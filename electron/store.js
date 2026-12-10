@@ -32,7 +32,7 @@ const DEFAULTS = {
   localTemplates: [],
   updates: { enabled: true, checkOnStart: true },
   viewer: { pageSizeKb: 256, csvHeader: true, csvDelimiter: 'auto' },
-  external: { enabled: false, command: '', extensions: 'txt,md,log,conf,ini,json' },
+  external: { enabled: false, command: '', extensions: 'txt,md,log,conf,ini,json', rules: [] },
   sync: { folder: '' },
   language: 'ru',
   connections: [],
@@ -179,6 +179,15 @@ class Store {
       data = {};
     }
     this.cache = deepMerge(DEFAULTS, data || {});
+    try {
+      const secrets = JSON.parse(fs.readFileSync(this.secretsPath(), 'utf8'));
+      if (secrets && typeof secrets.syncthingApiKey === 'string' && secrets.syncthingApiKey) {
+        if (!this.cache.syncthing) this.cache.syncthing = { ...DEFAULTS.syncthing };
+        this.cache.syncthing.apiKey = secrets.syncthingApiKey;
+      } else if (this.cache?.syncthing?.apiKey) {
+        fs.writeFileSync(this.secretsPath(), JSON.stringify({ syncthingApiKey: this.cache.syncthing.apiKey }, null, 2), 'utf8');
+      }
+    } catch (_) {}
     if (!Array.isArray(this.cache.connections)) this.cache.connections = [];
     if (!Array.isArray(this.cache.bookmarks)) this.cache.bookmarks = [];
     if (!Array.isArray(this.cache.templates)) this.cache.templates = [];
@@ -222,11 +231,22 @@ class Store {
     return this.cache;
   }
 
+  secretsPath() {
+    return path.join(this.userData || this.dataDir, 'local-secrets.json');
+  }
+
   save() {
     if (!this.cache) return;
     this.lastSelfWrite = Date.now();
+    // API-ключ Syncthing не должен уезжать в общий config.json
+    try {
+      const key = this.cache?.syncthing?.apiKey || '';
+      fs.writeFileSync(this.secretsPath(), JSON.stringify({ syncthingApiKey: key }, null, 2), 'utf8');
+    } catch (_) {}
+    const clean = JSON.parse(JSON.stringify(this.cache));
+    if (clean.syncthing) clean.syncthing.apiKey = '';
     const tmp = this.configPath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.cache, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(clean, null, 2), 'utf8');
     fs.renameSync(tmp, this.configPath);
   }
 
@@ -327,6 +347,8 @@ class Store {
       uri: bm.uri || '',
       connId: bm.connId || '',
       path: bm.path || '',
+      groupId: bm.groupId || '',
+      color: bm.color || '',
       panes: Array.isArray(bm.panes) ? bm.panes : null,
       createdAt: Date.now()
     };

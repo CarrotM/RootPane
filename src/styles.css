@@ -1022,3 +1022,15 @@ mark.hl { background: rgba(245, 199, 107, 0.35); color: inherit; border-radius: 
 /* --- focus emphasis: terminal vs file panes (Shift+Tab) --- */
 .pane:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); }
 .dock:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* --- focus flash on Shift+Tab --- */
+.focus-flash {
+  position: fixed; left: 50%; top: 54px; transform: translateX(-50%);
+  padding: 7px 16px; border-radius: 10px; z-index: 400; pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--text); font-size: 12px; letter-spacing: 0.02em;
+  backdrop-filter: blur(6px);
+  animation: flashIn .16s ease-out;
+}
+@keyframes flashIn { from { opacity: 0; transform: translate(-50%, -4px); } to { opacity: 1; transform: translate(-50%, 0); } }
