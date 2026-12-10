@@ -11,6 +11,7 @@ export type TerminalSession = {
   title: string;
   connection?: Connection;
   homePath?: string;
+  cwd?: string;
   alive: boolean;
   kind?: 'ssh' | 'local';
   shellName?: string;
@@ -140,6 +141,7 @@ export function TerminalDock({
             {s.kind === 'local' ? (
               <LocalTerminal
                 sessionId={s.id}
+                initialCwd={s.cwd}
                 shellName={s.shellName}
                 flavor={s.flavor}
                 templates={globalTemplates}

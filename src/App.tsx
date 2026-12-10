@@ -478,7 +478,7 @@ export default function App() {
       const tab = tabOf(activePaneRef.current);
       const cwd = atPath || (tab && tab.kind === 'local' ? parseUri(tab.uri).path : info?.special?.home);
       const r = await api.local.start({ cwd });
-      const sess: TerminalSession = { id: r.id, connId: 'local', title: r.shellName || info?.supports?.shellName || 'Терминал', kind: 'local', alive: true, shellName: r.shellName, flavor: r.flavor };
+      const sess: TerminalSession = { id: r.id, connId: 'local', title: r.shellName || info?.supports?.shellName || 'Терминал', kind: 'local', alive: true, shellName: r.shellName, flavor: r.flavor, cwd: (r as any).cwd };
       setTerminals((t) => [...t, sess]);
       setActiveTerm(r.id);
       setTermOpen(true);

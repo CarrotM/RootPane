@@ -166,9 +166,11 @@ function run({ cwd, command, timeout = 120000 }) {
 async function complete({ cwd, prefix }) {
   const raw = String(prefix || '');
   const cut = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf(String.fromCharCode(92)));
-  const dirPart = cut >= 0 ? raw.slice(0, cut + 1) : '';
+  let dirPart = cut >= 0 ? raw.slice(0, cut + 1) : '';
+  if (dirPart === '~/' || dirPart === '~') dirPart = os.homedir() + '/';
   const base = cut >= 0 ? raw.slice(cut + 1) : raw;
-  const abs = path.isAbsolute(dirPart) ? dirPart : path.join(cwd || process.cwd(), dirPart || '.');
+  const baseDir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
+  const abs = path.isAbsolute(dirPart) ? dirPart : path.join(baseDir, dirPart || '.');
   let names = [];
   try { names = await fsp.readdir(abs, { withFileTypes: true }); } catch (_) { return []; }
   const low = base.toLowerCase();

@@ -15,6 +15,7 @@ const DARK = {
 
 export function LocalTerminal({
   sessionId,
+  initialCwd = '',
   shellName = 'PowerShell',
   flavor = 'powershell',
   templates = [],
@@ -26,6 +27,7 @@ export function LocalTerminal({
   onClose
 }: {
   sessionId: string;
+  initialCwd?: string;
   shellName?: string;
   flavor?: 'powershell' | 'posix';
   templates?: ScopedTemplate[];
@@ -42,9 +44,9 @@ export function LocalTerminal({
   const lineRef = useRef('');
   const histRef = useRef<string[]>([]);
   const hIdxRef = useRef(-1);
-  const cwdRef = useRef('');
+  const cwdRef = useRef(initialCwd);
   const atStartRef = useRef(true);
-  const [cwd, setCwd] = useState('');
+  const [cwd, setCwd] = useState(initialCwd);
   const [sug, setSug] = useState<Suggestion[]>([]);
   const suggRef = useRef<Suggestion[]>([]);
   const selRef = useRef(0);
@@ -103,10 +105,18 @@ export function LocalTerminal({
       const line = lineRef.current;
       const m = line.match(/(\S*)$/);
       const token = m ? m[1] : '';
-      if (!token) return false;
+      // пустой токен после пробела — показываем содержимое каталога, как bash
+      const empty = token.length === 0;
+      if (empty && !/\s$/.test(line) && line.length > 0) return false;
       try {
         const items: any[] = await api.local.complete({ cwd: cwdRef.current, prefix: token });
         if (!items.length) return false;
+        if (empty) {
+          setSugList(items.map((it) => ({ text: it.path + (it.isDir ? '/' : ''), hint: it.isDir ? 'каталог' : 'файл', type: 'file' as any })));
+          setSel(0);
+          navRef.current = true;
+          return true;
+        }
         if (items.length === 1) {
           const it = items[0];
           rewriteLine(line.slice(0, line.length - token.length) + it.path + (it.isDir ? '/' : ' '));

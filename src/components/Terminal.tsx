@@ -158,7 +158,8 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       const line = lineRef.current;
       const m = line.match(/(\S*)$/);
       const token = m ? m[1] : '';
-      if (!token) return false;
+      const empty = token.length === 0;
+      if (empty && !/\s$/.test(line)) return false;
       try {
         let items: any[] = [];
         try {
@@ -174,6 +175,12 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
             .map((d) => ({ name: d.replace(/\/$/, ''), path: prefixDir + d, isDir: d.endsWith('/') }));
         }
         if (!items.length) return false;
+        if (empty) {
+          setSugg(items.map((it) => ({ text: it.path + (it.isDir ? '/' : ''), hint: it.isDir ? 'каталог' : 'файл', type: 'file' as any })));
+          setSel(0);
+          navRef.current = true;
+          return true;
+        }
         if (items.length === 1) {
           const it = items[0];
           const next = line.slice(0, line.length - token.length) + it.path + (it.isDir ? '/' : ' ');
