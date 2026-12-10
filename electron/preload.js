@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('api', {
     writeChunk: (o) => call('fs:writeChunk', o),
     readChunkText: (uri, off, len, enc, align) => call('fs:readChunkText', uri, off, len, enc, align),
     open: (uri) => call('fs:open', uri),
+    openWith: (uri, command) => call('fs:openWith', { uri, command }),
     reveal: (uri) => call('fs:reveal', uri),
     search: (uri, q, opts) => call('fs:search', uri, q, opts),
     space: (uri) => call('fs:space', uri),

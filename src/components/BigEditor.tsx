@@ -35,6 +35,11 @@ export function BigEditorOverlay({
   onSaved?: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'F10') { e.preventDefault(); e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
   const viewRef = useRef<EditorView | null>(null);
   const [offset, setOffset] = useState(startOffset);
   const [loadedText, setLoadedText] = useState('');

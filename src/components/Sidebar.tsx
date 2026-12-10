@@ -81,6 +81,7 @@ export function Sidebar({
   const sessionsCollapsed = !!(settings.ui as any).sessionsCollapsed;
   const sections = new Set<string>(collapsedSections || []);
   const sec = (id: string) => sections.has(id);
+  const [sideTab, setSideTab] = useState<'fav' | 'places'>('fav');
   const [netOpen, setNetOpen] = useState(true);
   const [syncOpen, setSyncOpen] = useState(true);
   const places = (settings as any).__places || [];
@@ -194,19 +195,27 @@ export function Sidebar({
     <aside className="sidebar" style={width ? { width, flex: `0 0 ${width}px` } : undefined}>
       <div className="sidebar-resizer" onPointerDown={startResize} title="Потяните, чтобы изменить ширину" />
       <div className="sidebar-scroll">
-        <div className="side-section">
-          <div className="side-title">
-            <span>Места</span><span className="grow" />
-            <button className="icon-btn sm" title="Новая группа избранного" onClick={() => onCreateGroup('bm')}><Icon name="group" size={13} /></button>
-            <button className="icon-btn sm" title="Добавить текущую папку в избранное (Ctrl+D)" onClick={onAddBookmark}><Icon name="plus" size={13} /></button>
-          </div>
+        <div className="side-tabs">
+          <button className={sideTab === 'fav' ? 'active' : ''} onClick={() => setSideTab('fav')}><Icon name="star" size={12} />Избранное</button>
+          <button className={sideTab === 'places' ? 'active' : ''} onClick={() => setSideTab('places')}><Icon name="home" size={12} />Места</button>
+        </div>
+        {sideTab === 'places' && <div className="side-section">
+          <div className="side-title"><span>Места</span></div>
           {places.map((p: any) => (
             <div key={p.uri} className={'side-item' + (activeUri === p.uri ? ' active' : '')} onClick={() => onOpenUri(p.uri)}>
               <span className="ico"><Icon name={p.icon} size={15} /></span>
               <span className="lbl">{p.name}</span>
             </div>
           ))}
-          {bookmarks.length > 0 && <div className="side-divider" />}
+        </div>}
+
+        {sideTab === 'fav' && <div className="side-section">
+          <div className="side-title">
+            <span>Избранное</span><span className="grow" />
+            <button className="icon-btn sm" title="Новая группа избранного" onClick={() => onCreateGroup('bm')}><Icon name="group" size={13} /></button>
+            <button className="icon-btn sm" title="Добавить текущую папку в избранное (Ctrl+D)" onClick={onAddBookmark}><Icon name="plus" size={13} /></button>
+          </div>
+          {bookmarks.length === 0 && <div className="side-empty">Добавьте текущую папку в избранное кнопкой «+».</div>}
           {groupSections(bookmarks, (b, _i, groupColor) => (
             <div
               key={b.id}
@@ -226,8 +235,8 @@ export function Sidebar({
               onClick={() => onOpenBookmark(b)}
               title={b.kind === 'group' ? 'Группа: открывает обе панели' : (b.uri || '')}
             >
-              <span className="ico" style={groupColor ? { color: groupColor } : undefined}><Icon name={b.kind === 'group' ? 'group' : b.kind === 'sftp' ? 'ssh' : 'star'} size={14} /></span>
-              <span className="lbl" style={groupColor ? { color: groupColor } : undefined}>{b.name}</span>
+              <span className="ico" style={(b.color || groupColor) ? { color: b.color || groupColor } : undefined}><Icon name={b.kind === 'group' ? 'group' : b.kind === 'sftp' ? 'ssh' : 'star'} size={14} /></span>
+              <span className="lbl" style={(b.color || groupColor) ? { color: b.color || groupColor } : undefined}>{b.name}</span>
               {b.kind === 'group' && <span className="badge">2</span>}
               <span className="side-actions">
                 <button className="icon-btn sm" title="Переименовать" onClick={(e) => { e.stopPropagation(); onEditBookmark(b); }}><Icon name="edit" size={11} /></button>
@@ -235,7 +244,7 @@ export function Sidebar({
               </span>
             </div>
           ), 'bm')}
-        </div>
+        </div>}
 
         <div className="side-section">
           <div className="side-title">

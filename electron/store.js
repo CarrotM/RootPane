@@ -32,6 +32,7 @@ const DEFAULTS = {
   localTemplates: [],
   updates: { enabled: true, checkOnStart: true },
   viewer: { pageSizeKb: 256, csvHeader: true, csvDelimiter: 'auto' },
+  external: { enabled: false, command: '', extensions: 'txt,md,log,conf,ini,json' },
   sync: { folder: '' },
   language: 'ru',
   connections: [],

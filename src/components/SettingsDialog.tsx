@@ -33,6 +33,7 @@ export function SettingsDialog({
   const [tab, setTab] = useState<'ui' | 'behavior' | 'editor' | 'terminal' | 'keys' | 'templates' | 'syncthing' | 'data'>((initialTab as any) || 'ui');
   const [dataDir, setDataDir] = useState(info?.dataDir || '');
   const [updMsg, setUpdMsg] = useState('');
+  const [tplScope, setTplScope] = useState<'global' | 'local'>('global');
   const patch = (p: any) => onPatch(p);
   const keys = currentKeys(settings.keys);
   const [capturing, setCapturing] = useState<ActionId | null>(null);
@@ -152,6 +153,16 @@ export function SettingsDialog({
           <div className="section-title">Обновления</div>
           <label className="checkbox"><input type="checkbox" checked={settings.updates?.enabled !== false} onChange={(e) => patch({ updates: { enabled: e.target.checked } })} />Следить за обновлениями</label>
           <label className="checkbox"><input type="checkbox" checked={settings.updates?.checkOnStart !== false} onChange={(e) => patch({ updates: { checkOnStart: e.target.checked } })} />Проверять при каждом запуске</label>
+          <div className="section-title">Внешний редактор</div>
+          <label className="checkbox"><input type="checkbox" checked={!!settings.external?.enabled} onChange={(e) => patch({ external: { enabled: e.target.checked } })} />Открывать файлы по Enter во внешнем редакторе</label>
+          <div className="grid2">
+            <Field label="Команда" hint="например: code --wait, subl, notepad">
+              <input className="input mono" value={settings.external?.command || ''} onChange={(e) => patch({ external: { command: e.target.value } })} placeholder="code --wait" />
+            </Field>
+            <Field label="Расширения" hint="через запятую; * — все файлы">
+              <input className="input mono" value={settings.external?.extensions || ''} onChange={(e) => patch({ external: { extensions: e.target.value } })} placeholder="txt,md,log,conf" />
+            </Field>
+          </div>
           <div className="flex" style={{ marginTop: 6 }}>
             <button className="btn sm" onClick={async () => {
               setUpdMsg('Проверяю…');
@@ -250,10 +261,11 @@ export function SettingsDialog({
 
       {tab === 'templates' && (
         <>
-          <div className="section-title" style={{ marginTop: 0 }}>Общие шаблоны (SSH/SFTP и локальный терминал)</div>
-          <GlobalTemplates settings={settings} onPatch={patch} scope={null} />
-          <div className="section-title" style={{ marginTop: 18 }}>Локальный терминал</div>
-          <GlobalTemplates settings={settings} onPatch={patch} scope="local" />
+          <div className="segmented" style={{ marginBottom: 12 }}>
+            <button className={tplScope === 'global' ? 'active' : ''} onClick={() => setTplScope('global')}><Icon name="server" size={12} />SSH / SFTP</button>
+            <button className={tplScope === 'local' ? 'active' : ''} onClick={() => setTplScope('local')}><Icon name="terminal" size={12} />Локальный терминал</button>
+          </div>
+          <GlobalTemplates key={tplScope} settings={settings} onPatch={patch} scope={tplScope === 'local' ? 'local' : null} />
         </>
       )}
 
@@ -293,6 +305,23 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
   const [q, setQ] = useState('');
   const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean; hotkey?: string; group?: string }>({ name: '', command: '', autoSend: true, hotkey: '', group: '' });
   const all = (scope === 'local' ? (settings.localTemplates || []) : (settings.templates || []));
+  const colors = settings.templateGroupColors || {};
+  const allGroups = [...new Set([...all.map((t) => t.group).filter(Boolean), ...Object.keys(colors)])] as string[];
+  const [newGroup, setNewGroup] = useState('');
+  const [newColor, setNewColor] = useState('#5b9dff');
+  const setGroupColor = (name: string, color: string) => onPatch({ templateGroupColors: { ...colors, [name]: color } });
+  const removeGroup = async (name: string) => {
+    const wipe = window.confirm('Удалить все шаблоны группы «' + name + '»? OK — удалить шаблоны, Отмена — вынести их в «Без группы».');
+    if (wipe) {
+      for (const t of all.filter((x) => x.group === name)) await api.template.remove(t.id, scope);
+    } else {
+      for (const t of all.filter((x) => x.group === name)) await api.template.save({ ...t, group: '' }, scope);
+    }
+    const st = await api.settings.get();
+    const nextColors = { ...(st.templateGroupColors || {}) };
+    delete nextColors[name];
+    await onPatch(scope === 'local' ? { localTemplates: st.localTemplates, templateGroupColors: nextColors } : { templates: st.templates, templateGroupColors: nextColors });
+  };
   const list = all.filter((t) => !q.trim() || (t.name + ' ' + t.command + ' ' + (t.group || '')).toLowerCase().includes(q.trim().toLowerCase()));
 
   const save = async () => {
@@ -337,12 +366,27 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
           <HotkeyInput value={draft.hotkey} onChange={(v) => setDraft({ ...draft, hotkey: v })} />
         </Field>
         <Field label="Группа">
-          <input className="input" value={draft.group || ''} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder="например: Laravel" />
+          <input className="input" list="tpl-group-list" value={draft.group || ''} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder="например: Laravel" />
+          <datalist id="tpl-group-list">{allGroups.map((g) => <option key={g} value={g} />)}</datalist>
         </Field>
       </div>
       <div className="flex">
         <button className="btn primary" onClick={save}><Icon name={draft.id ? 'save' : 'plus'} size={13} />{draft.id ? 'Сохранить' : 'Добавить'}</button>
-        {draft.id && <button className="btn" onClick={() => setDraft({ name: '', command: '', autoSend: true })}>Отмена</button>}
+        {draft.id && <button className="btn" onClick={() => setDraft({ name: '', command: '', autoSend: true, hotkey: '', group: '' })}>Отмена</button>}
+      </div>
+      <div className="section-title" style={{ marginTop: 16 }}>Группы шаблонов</div>
+      {allGroups.length === 0 && <div className="field-hint">Групп пока нет — создайте ниже или введите название в поле «Группа».</div>}
+      {allGroups.map((g) => (
+        <div className="flex" key={g} style={{ marginBottom: 6 }}>
+          <input type="color" value={colors[g] || '#5b9dff'} onChange={(e) => setGroupColor(g, e.target.value)} style={{ width: 34, height: 26, border: 0, background: 'transparent' }} />
+          <span className="grow">{g}</span>
+          <button className="icon-btn sm danger" title="Удалить группу" onClick={() => removeGroup(g)}><Icon name="trash" size={12} /></button>
+        </div>
+      ))}
+      <div className="flex" style={{ marginTop: 6 }}>
+        <input className="input" placeholder="Новая группа" value={newGroup} onChange={(e) => setNewGroup(e.target.value)} />
+        <input type="color" value={newColor} onChange={(e) => setNewColor(e.target.value)} style={{ width: 34, height: 28, border: 0, background: 'transparent' }} />
+        <button className="btn sm" disabled={!newGroup.trim()} onClick={() => { setGroupColor(newGroup.trim(), newColor); setDraft({ ...draft, group: newGroup.trim() }); setNewGroup(''); }}><Icon name="plus" size={12} />Группа</button>
       </div>
     </>
   );

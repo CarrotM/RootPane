@@ -25,6 +25,10 @@ export function LocalTerminal({
   quickOpen = false,
   onToggleQuick,
   onCwd,
+  onEditTemplate,
+  groupColors = {},
+  quickWidth,
+  onQuickResize,
   theme,
   fontSize,
   fontFamily,
@@ -40,6 +44,10 @@ export function LocalTerminal({
   quickOpen?: boolean;
   onToggleQuick?: () => void;
   onCwd?: (p: string) => void;
+  onEditTemplate?: (t: ScopedTemplate) => void;
+  groupColors?: Record<string, string>;
+  quickWidth?: number;
+  onQuickResize?: (w: number) => void;
   theme: 'dark' | 'light';
   fontSize: number;
   fontFamily: string;
@@ -218,6 +226,7 @@ export function LocalTerminal({
       if (d.action === 'copy') { const sel = term.getSelection(); if (sel) api.app.copy(sel); term.focus(); }
       else if (d.action === 'paste') { api.app.paste().then((t: string) => { if (t) term.paste(t); term.focus(); }).catch(() => {}); }
       else if (d.action === 'selectAll') { term.selectAll(); term.focus(); }
+      else if (d.action === 'root') { api.local.writeFast(sessionId, 'sudo su -\r'); term.focus(); }
       else if (d.action === 'clear') {
         term.clear();
         lineRef.current = '';
@@ -406,6 +415,11 @@ export function LocalTerminal({
           onHide={() => onToggleQuick?.()}
           onManage={onManageTemplates}
           onPick={(t, sendNow) => { const a = actionsRef.current; if (a) { if (sendNow) a.run(t.command); else a.insert(t.command); } }}
+          onEdit={onEditTemplate}
+          onRunSudo={(t) => actionsRef.current?.run('sudo ' + t.command)}
+          groupColors={groupColors}
+          width={quickWidth}
+          onResize={onQuickResize}
         />
       </div>
       {sug.length > 0 && (

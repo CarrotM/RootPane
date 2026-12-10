@@ -39,7 +39,8 @@ export function currentKeys(overrides?: Record<string, string>): Record<string, 
   return { ...DEFAULT_KEYS, ...(overrides || {}) };
 }
 
-const MOD_ORDER = ['Ctrl', 'Alt', 'Shift'];
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test((navigator as any).platform || navigator.userAgent || '');
+const MOD_ORDER = ['Cmd', 'Ctrl', 'Alt', 'Shift'];
 
 function normKey(k: string): string {
   if (!k) return '';
@@ -57,12 +58,14 @@ function normKey(k: string): string {
 }
 
 export function formatSpec(spec: string): string {
-  return String(spec || '').split('+').map((p) => normKey(p.trim())).join('+');
+  const out = String(spec || '').split('+').map((p) => normKey(p.trim())).join('+');
+  return IS_MAC ? out.replace(/Ctrl/g, 'Cmd') : out;
 }
 
 export function eventSpec(e: KeyboardEvent | React.KeyboardEvent): string {
   const parts: string[] = [];
-  if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+  if (e.ctrlKey) parts.push('Ctrl');
+  else if (e.metaKey) parts.push(IS_MAC ? 'Cmd' : 'Ctrl');
   if (e.altKey) parts.push('Alt');
   if (e.shiftKey) parts.push('Shift');
   parts.push(normKey(physicalKey(e)));
@@ -83,10 +86,12 @@ function physicalKey(e: KeyboardEvent | React.KeyboardEvent): string {
   return e.key;
 }
 
+function canon(spec: string): string {
+  return String(spec || '').split('+').map((p) => normKey(p.trim())).map((p) => (p === 'Cmd' ? 'Ctrl' : p)).join('+');
+}
 export function matchSpec(e: KeyboardEvent | React.KeyboardEvent, spec: string): boolean {
   if (!spec) return false;
-  const want = formatSpec(spec);
-  return want === eventSpec(e);
+  return canon(spec) === canon(eventSpec(e));
 }
 
 export function resolveAction(e: KeyboardEvent | React.KeyboardEvent, keys: Record<string, string>): ActionId | null {

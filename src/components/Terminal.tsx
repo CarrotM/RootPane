@@ -26,10 +26,14 @@ type Props = {
   quickOpen?: boolean;
   onToggleQuick?: () => void;
   onCwd?: (p: string) => void;
+  onEditTemplate?: (t: ScopedTemplate) => void;
+  groupColors?: Record<string, string>;
+  quickWidth?: number;
+  onQuickResize?: (w: number) => void;
   onClose: () => void;
 };
 
-export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onCwd, onClose }: Props) {
+export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onCwd, onEditTemplate, groupColors = {}, quickWidth, onQuickResize, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -116,7 +120,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key || '').toLowerCase() === 'k') {
         swallow();
         // Ctrl+L даёт шеллу очистить экран и перерисовать приглашение
-        send('');
+        send('\x0c');
         term.focus();
         return false;
       }
@@ -298,7 +302,8 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       if (d.action === 'copy') { const sel = term.getSelection(); if (sel) api.app.copy(sel); term.focus(); }
       else if (d.action === 'paste') { api.app.paste().then((t: string) => { if (t) term.paste(t); term.focus(); }).catch(() => {}); }
       else if (d.action === 'selectAll') { term.selectAll(); term.focus(); }
-      else if (d.action === 'clear') { send(''); term.focus(); }
+      else if (d.action === 'clear') { send('\x0c'); term.focus(); }
+      else if (d.action === 'root') { send('sudo su -\r'); term.focus(); }
     };
     window.addEventListener('rp-term-action', onAction as any);
 
@@ -390,6 +395,11 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
           onHide={() => onToggleQuick?.()}
           onManage={onManageTemplates}
           onPick={(t, sendNow) => (sendNow ? runTemplate(t.command) : insertTemplate(t.command))}
+          onEdit={onEditTemplate}
+          onRunSudo={(t) => { api.ssh.shellWriteFast(sessionId, 'sudo ' + t.command + '\r'); termRef.current?.focus(); }}
+          groupColors={groupColors}
+          width={quickWidth}
+          onResize={onQuickResize}
         />
       </div>
       {sugg.length > 0 && (

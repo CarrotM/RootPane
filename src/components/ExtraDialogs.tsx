@@ -24,6 +24,8 @@ export function BookmarkDialog({
   const [name, setName] = useState(initial?.name || current.label || '');
   const [asGroup, setAsGroup] = useState(initial?.kind === 'group');
   const [groupId, setGroupId] = useState(initial?.groupId || '');
+  const [color, setColor] = useState(initial?.color || '');
+  const BM_COLORS = ['', '#5b9dff', '#4ee0a8', '#f5c76b', '#ff7b7b', '#c9a2ff', '#66e3d0', '#ff9ac0'];
   return (
     <Modal
       title={initial ? 'Закладка' : 'Добавить в избранное'}
@@ -34,15 +36,16 @@ export function BookmarkDialog({
           <button className="btn" onClick={onClose}>Отмена</button>
           <button className="btn primary" disabled={!name.trim()} onClick={() => onSave({
             name: name.trim(),
-            kind: asGroup ? 'group' : (current.kind === 'sftp' ? 'sftp' : 'local'),
-            uri: asGroup ? '' : current.uri,
-            connId: asGroup ? '' : current.connId,
-            path: asGroup ? '' : current.path,
+            kind: asGroup ? 'group' : ((initial?.kind === 'sftp' || initial?.kind === 'local') ? initial.kind : (current.kind === 'sftp' ? 'sftp' : 'local')),
+            uri: initial ? initial.uri : (asGroup ? '' : current.uri),
+            connId: initial ? initial.connId : (asGroup ? '' : current.connId),
+            path: initial ? initial.path : (asGroup ? '' : current.path),
             groupId: groupId || '',
-            panes: asGroup && other ? [
+            color: color || '',
+            panes: initial ? (initial.panes || null) : (asGroup && other ? [
               { kind: current.kind, uri: current.uri, connId: current.connId, path: current.path },
               { kind: other.kind, uri: other.uri, connId: other.connId, path: other.path }
-            ] : null
+            ] : null)
           })}>
             <Icon name="save" size={14} />Сохранить
           </button>
@@ -73,6 +76,17 @@ export function BookmarkDialog({
           </div>
         </div>
       )}
+      <Field label="Цвет закладки" hint="если не задан — используется цвет группы">
+        <div className="flex" style={{ flexWrap: 'wrap' }}>
+          {BM_COLORS.map((c) => (
+            <button key={c || 'none'} className="icon-btn" title={c || 'без цвета'} onClick={() => setColor(c)}
+              style={{ width: 26, height: 26, borderRadius: 8, background: c || 'var(--card)', border: color === c ? '2px solid var(--text)' : '1px solid var(--border)' }}>
+              {!c && <Icon name="x" size={11} />}
+            </button>
+          ))}
+          <input type="color" value={color || '#5b9dff'} onChange={(e) => setColor(e.target.value)} style={{ width: 34, height: 26, background: 'transparent', border: 0, cursor: 'pointer' }} />
+        </div>
+      </Field>
       <div className="field">
         <label>Состав</label>
         <div className="list-box">
@@ -303,4 +317,47 @@ export function GroupDialog({ onSave, onClose, initial, scope = 'conn', parentId
     </Modal>
   );
 
+}
+
+/* ------------------------- quick command editor ------------------------- */
+export function TemplateEditDialog({
+  template,
+  groups = [],
+  onSave,
+  onClose
+}: {
+  template: any;
+  groups?: string[];
+  onSave: (t: any) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(template.name || '');
+  const [command, setCommand] = useState(template.command || '');
+  const [group, setGroup] = useState(template.group || '');
+  const [hotkey, setHotkey] = useState(template.hotkey || '');
+  const [autoSend, setAutoSend] = useState(template.autoSend !== false);
+  return (
+    <Modal
+      title="Редактировать команду"
+      icon="terminal"
+      onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={onClose}>Отмена</button>
+        <button className="btn primary" disabled={!command.trim()} onClick={() => onSave({ ...template, name: name.trim() || command.slice(0, 30), command: command.trim(), group: group.trim(), hotkey, autoSend })}>
+          <Icon name="save" size={14} />Сохранить
+        </button>
+      </>}
+    >
+      <Field label="Название"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Команда"><input className="input mono" value={command} onChange={(e) => setCommand(e.target.value)} /></Field>
+      <div className="grid2">
+        <Field label="Группа" hint="можно выбрать существующую или ввести новую">
+          <input className="input" list="tpl-groups" value={group} onChange={(e) => setGroup(e.target.value)} placeholder="Без группы" />
+          <datalist id="tpl-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
+        </Field>
+        <Field label="Хоткей"><input className="input mono" value={hotkey} onChange={(e) => setHotkey(e.target.value)} placeholder="Ctrl+Alt+1" /></Field>
+      </div>
+      <label className="checkbox"><input type="checkbox" checked={autoSend} onChange={(e) => setAutoSend(e.target.checked)} />Выполнять сразу (иначе только вставить)</label>
+    </Modal>
+  );
 }

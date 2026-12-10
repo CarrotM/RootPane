@@ -24,6 +24,7 @@ export type Bookmark = {
   uri?: string;
   connId?: string;
   path?: string;
+  color?: string;
   panes?: { kind: 'local' | 'sftp'; uri?: string; connId?: string; path?: string }[] | null;
   createdAt?: number;
 };
@@ -77,6 +78,7 @@ export type Connection = {
   color?: string;
   templates: Template[];
   localTemplates?: Template[];
+  templateGroupColors?: Record<string, string>;
   proxyJump?: string;
   sudoPassword?: string;
   groupId?: string;
@@ -113,11 +115,13 @@ export type Settings = {
   terminal: { fontSize: number; fontFamily: string; cursorBlink: boolean; restore?: boolean; sessions?: any[] };
   sync: { folder: string };
   viewer: { pageSizeKb: number; csvHeader: boolean; csvDelimiter: string };
+  external?: { enabled: boolean; command: string; extensions: string };
   syncthing: { enabled: boolean; url: string; apiKey: string; refreshSec: number };
   updates?: { enabled: boolean; checkOnStart: boolean };
   connections: Connection[];
   templates: Template[];
   localTemplates?: Template[];
+  templateGroupColors?: Record<string, string>;
   keys: Record<string, string>;
   bookmarks: Bookmark[];
   connectionGroups?: { id: string; name: string; color?: string; parentId?: string }[];

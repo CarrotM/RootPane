@@ -379,6 +379,14 @@ app.whenReady().then(() => {
   handle('fs:writeChunk', ({ uri, offset, oldLength, text, encoding }) => vfs.writeChunk(uri, offset, oldLength, text, encoding));
   handle('fs:readChunkText', (uri, offset, length, encoding, align) => vfs.readChunkText(uri, offset, length, encoding, align));
   handle('fs:open', (uri) => vfs.openExternal(uri));
+  handle('fs:openWith', async ({ uri, command }) => {
+    const file = await vfs.tempLocal(uri);
+    const parts = String(command || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) throw new Error('Не задана команда внешнего редактора');
+    const bin = parts.shift();
+    spawnDetached(bin, [...parts, file]);
+    return file;
+  });
   handle('fs:reveal', (uri) => { const d = vfs.parse(uri); return fsops.revealPath(d.path); });
   handle('fs:search', (uri, query, opts) => vfs.search(uri, query, opts));
   handle('fs:space', (uri) => vfs.space(uri));
@@ -386,9 +394,9 @@ app.whenReady().then(() => {
   handle('fs:join', (uri, name) => vfs.join(uri, name));
   handle('fs:display', (uri) => vfs.displayPath(uri));
   handle('fs:home', () => os.homedir());
-  handle('fs:transfer', async ({ uris, destUri, mode, policy, opId }) => {
+  handle('fs:transfer', async ({ uris, destUri, mode, policy, opId, destName }) => {
     const res = await vfs.transfer({
-      uris, destUri, mode, policy, opId,
+      uris, destUri, mode, policy, opId, destName,
       onProgress: (p) => send('op:progress', { opId, ...p })
     });
     return res;

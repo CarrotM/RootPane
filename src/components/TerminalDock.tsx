@@ -37,6 +37,10 @@ export function TerminalDock({
   onManageLocalTemplates,
   onOpenInFiles,
   onCwd,
+  onEditTemplate,
+  groupColors = {},
+  quickWidth,
+  onQuickResize,
   quickOpen = false,
   onToggleQuick,
   onCollapse
@@ -59,6 +63,10 @@ export function TerminalDock({
   onManageLocalTemplates?: () => void;
   onOpenInFiles?: (s: TerminalSession) => void;
   onCwd?: (id: string, p: string) => void;
+  onEditTemplate?: (t: ScopedTemplate) => void;
+  groupColors?: Record<string, string>;
+  quickWidth?: number;
+  onQuickResize?: (w: number) => void;
   quickOpen?: boolean;
   onToggleQuick?: () => void;
   onCollapse: () => void;
@@ -183,6 +191,10 @@ export function TerminalDock({
                 onToggleQuick={onToggleQuick}
                 onManageTemplates={onManageLocalTemplates}
                 onCwd={(p) => onCwd?.(s.id, p)}
+                onEditTemplate={onEditTemplate}
+                groupColors={groupColors}
+                quickWidth={quickWidth}
+                onQuickResize={onQuickResize}
                 theme={theme}
                 fontSize={settings.terminal.fontSize}
                 fontFamily={settings.terminal.fontFamily}
@@ -204,6 +216,10 @@ export function TerminalDock({
                 onToggleQuick={onToggleQuick}
                 onManageTemplates={() => onManageTemplates(s.connection as Connection)}
                 onCwd={(p) => onCwd?.(s.id, p)}
+                onEditTemplate={onEditTemplate}
+                groupColors={groupColors}
+                quickWidth={quickWidth}
+                onQuickResize={onQuickResize}
                 onClose={() => onClose(s.id)}
               />
             )}
@@ -220,6 +236,9 @@ export function TerminalDock({
           <div className="ctx-item" onClick={() => { setTermMenu(null); onOpenInFiles?.(menuSession); }}>
             <Icon name="folder" size={13} />Открыть в файловом менеджере
           </div>
+          {((menuSession.kind === 'local' && menuSession.flavor === 'posix') || menuSession.kind !== 'local') && (
+            <div className="ctx-item" onClick={() => termAction('root')}><Icon name="shieldkey" size={13} />Переключиться на root (sudo su)</div>
+          )}
           <div className="ctx-sep" />
           <div className="ctx-item" onClick={() => termAction('copy')}><Icon name="copy" size={13} />Копировать<span className="k">Ctrl+C</span></div>
           <div className="ctx-item" onClick={() => termAction('paste')}><Icon name="edit" size={13} />Вставить<span className="k">Ctrl+V</span></div>

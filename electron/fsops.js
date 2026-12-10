@@ -152,7 +152,14 @@ async function copy(paths, destDir, opts = {}) {
   const token = newOp(opts.opId);
   const plan = [];
   let conflicts = [];
+  const destName = opts.destName && paths.length === 1 ? String(opts.destName) : '';
   for (const p of paths) {
+    if (destName) {
+      const target = path.join(destDir, destName);
+      if (path.resolve(target) === path.resolve(p)) continue;
+      if (fs.existsSync(target)) conflicts.push(target);
+      continue;
+    }
     if (path.dirname(p) === path.resolve(destDir) && path.basename(p)) {
       // copying into same dir -> rename copy
       plan.push({ src: p, dest: await uniqueName(destDir, path.basename(p)) });
@@ -166,8 +173,17 @@ async function copy(paths, destDir, opts = {}) {
     return { needsDecision: true, conflicts };
   }
   for (const p of paths) {
-    const base = path.join(destDir, path.basename(p));
+    let base = destName ? path.join(destDir, destName) : path.join(destDir, path.basename(p));
     if (plan.some((x) => x.src === p)) continue;
+    if (destName) {
+      if (path.resolve(base) === path.resolve(p)) continue;
+      const pol = opts.policy === 'ask' ? 'rename' : opts.policy;
+      if (pol === 'skip' && fs.existsSync(base)) continue;
+      if (pol === 'overwrite') { try { await remove([base], { trash: false }); } catch (_) {} }
+      if (pol === 'rename') base = await uniqueName(destDir, destName);
+      plan.push({ src: p, dest: base });
+      continue;
+    }
     const resolved = resolveConflict(base, opts.policy === 'ask' ? 'rename' : opts.policy);
     if (resolved) plan.push({ src: p, dest: resolved });
   }
@@ -208,10 +224,12 @@ async function move(paths, destDir, opts = {}) {
   const token = newOp(opts.opId);
   let done = 0;
   try {
+    const destName = opts.destName && paths.length === 1 ? String(opts.destName) : '';
     for (const p of paths) {
       if (token.cancelled) break;
-      if (path.resolve(path.dirname(p)) === path.resolve(destDir)) continue;
-      let target = path.join(destDir, path.basename(p));
+      if (!destName && path.resolve(path.dirname(p)) === path.resolve(destDir)) continue;
+      let target = path.join(destDir, destName || path.basename(p));
+      if (destName && path.resolve(target) === path.resolve(p)) continue;
       if (fs.existsSync(target)) {
         if (opts.policy === 'skip') continue;
         if (opts.policy === 'overwrite') { await remove([target], { trash: false }); }

@@ -418,7 +418,7 @@ function sftpExec(sessionId, command, cwd) {
 }
 
 /** Copy remote paths to another remote dir (same or different session) */
-async function remoteCopy(srcSessionId, remotePaths, destDir, destSessionId, onProgress) {
+async function remoteCopy(srcSessionId, remotePaths, destDir, destSessionId, onProgress, destName) {
   const src = getSession(srcSessionId);
   const dst = getSession(destSessionId || srcSessionId);
   const rdir = await sftpResolve(destSessionId || srcSessionId, destDir);
@@ -453,7 +453,10 @@ async function remoteCopy(srcSessionId, remotePaths, destDir, destSessionId, onP
   for (const rp of remotePaths) {
     const full = await sftpResolve(srcSessionId, rp);
     try {
-      await copyOne(full, rdir.replace(/\/$/, '') + '/' + path.posix.basename(full));
+      const name = (destName && remotePaths.length === 1) ? String(destName) : path.posix.basename(full);
+      const to = rdir.replace(/\/$/, '') + '/' + name;
+      if (to === full) continue;
+      await copyOne(full, to);
     } catch (e) {
       errors.push({ path: rp, error: e.message });
     }

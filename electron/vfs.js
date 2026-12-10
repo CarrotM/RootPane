@@ -446,7 +446,7 @@ async function openExternal(uri) {
 }
 
 /** Copy/move between any panes. opId is used for progress + cancellation. */
-async function transfer({ uris, destUri, mode = 'copy', policy = 'ask', opId, onProgress }) {
+async function transfer({ uris, destUri, mode = 'copy', policy = 'ask', opId, destName, onProgress }) {
   const dd = parse(destUri);
   if (dd.kind === 'arc') throw new Error('Нельзя копировать внутрь архива — используйте распаковку');
   if (mode === 'move' && uris.some((u) => parse(u).kind === 'arc')) throw new Error('Перемещение из архива недоступно');
@@ -460,7 +460,7 @@ async function transfer({ uris, destUri, mode = 'copy', policy = 'ask', opId, on
     if (dd.kind === 'local') {
       const r = mode === 'move'
         ? await fsops.move(groups.local, dd.path, { policy, opId, onProgress })
-        : await fsops.copy(groups.local, dd.path, { policy, opId, onProgress });
+        : await fsops.copy(groups.local, dd.path, { policy, opId, onProgress, destName });
       if (r.needsDecision) return { ...result, needsDecision: true, conflicts: r.conflicts };
       result.copied += r.copied || 0;
       result.moved += r.moved || 0;
@@ -495,7 +495,7 @@ async function transfer({ uris, destUri, mode = 'copy', policy = 'ask', opId, on
       bySession.get(d.sessionId).push(d.path);
     }
     for (const [sid, paths] of bySession) {
-      const r = await ssh.remoteCopy(sid, paths, dd.path, dd.sessionId, onProgress);
+      const r = await ssh.remoteCopy(sid, paths, dd.path, dd.sessionId, onProgress, destName);
       result.copied += r.files;
       result.errors.push(...r.errors);
       if (mode === 'move' && !r.errors.length) await ssh.sftpRemove(sid, paths);

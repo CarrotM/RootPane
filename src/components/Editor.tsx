@@ -202,7 +202,7 @@ export function EditorOverlay({ uri, name, onClose, settings, theme, onSaved, on
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); tryClose(); }
+      if (e.key === 'Escape' || e.key === 'F10') { e.preventDefault(); e.stopPropagation(); tryClose(); }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);

@@ -12,7 +12,7 @@ import {
 } from './components/Dialogs';
 import { SettingsDialog } from './components/SettingsDialog';
 import { BigEditorOverlay } from './components/BigEditor';
-import { BookmarkDialog, GroupDialog, HelpDialog, ProfileTemplatesDialog, SudoDialog } from './components/ExtraDialogs';
+import { BookmarkDialog, GroupDialog, HelpDialog, ProfileTemplatesDialog, SudoDialog, TemplateEditDialog } from './components/ExtraDialogs';
 import { ScopedTemplate } from './components/TemplatesMenu';
 import { Icon } from './lib/icons';
 import { api, errText } from './api';
@@ -59,8 +59,9 @@ type DialogState =
   | { type: 'group'; initial?: { id?: string; name?: string; color?: string; parentId?: string }; scope?: 'bm' | 'conn'; parentId?: string }
   | { type: 'sudo'; tab: TabState }
   | { type: 'templates'; connection: Connection }
-  | { type: 'conflicts'; pending: { mode: 'copy' | 'move'; items: Entry[]; destUri: string; newName?: string } }
+  | { type: 'conflicts'; pending: { mode: 'copy' | 'move'; items: Entry[]; destUri: string; newName?: string; destName?: string } }
   | { type: 'newfile' }
+  | { type: 'templateEdit'; template: any }
   | { type: 'perm'; kind: 'chmod' | 'chown'; items: Entry[] }
   | null;
 
@@ -74,6 +75,8 @@ export default function App() {
   const [drives, setDrives] = useState<any[]>([]);
   const [sessions, setSessions] = useState<SftpSession[]>([]);
   const [terminals, setTerminals] = useState<TerminalSession[]>([]);
+  const sessionPolicyRef = useRef<string>('');
+  const [rememberConflict, setRememberConflict] = useState(false);
   const collapsedSectionsRef = useRef<string[]>([]);
   const [updateInfo, setUpdateInfo] = useState<any>(null);
   const [updateEvent, setUpdateEvent] = useState<any>(null);
@@ -687,17 +690,15 @@ export default function App() {
 
   const runTransfer = async (mode: 'copy' | 'move', items: Entry[], destUri: string, policy: string, newName?: string) => {
     setDialog(null);
-    let target = destUri;
+    const target = destUri;
     const clean = (newName || '').trim();
-    if (items.length === 1 && clean && clean !== items[0].name) {
-      try { target = await api.fs.join(destUri, clean); }
-      catch (e) { toast('error', errText(e), 'Не удалось собрать путь'); return; }
-    }
+    const destName = items.length === 1 && clean && clean !== items[0].name ? clean : undefined;
     const opId = 'op_' + uid();
+    const effPolicy = policy === 'ask' && sessionPolicyRef.current ? sessionPolicyRef.current : policy;
     setProgress({ opId, title: mode === 'copy' ? 'Копирование' : 'Перемещение', name: '', bytes: 0, totalBytes: 0, files: 0, filesTotal: items.length });
     try {
-      const r = await api.fs.transfer({ uris: items.map((i) => i.uri), destUri: target, mode, policy, opId });
-      if (r && r.needsDecision) { setProgress(null); setDialog({ type: 'conflicts', pending: { mode, items, destUri, newName: clean } }); return; }
+      const r = await api.fs.transfer({ uris: items.map((i) => i.uri), destUri: target, mode, policy: effPolicy, opId, destName });
+      if (r && r.needsDecision) { setProgress(null); setRememberConflict(false); setDialog({ type: 'conflicts', pending: { mode, items, destUri, newName: clean, destName } }); return; }
       if (r && r.errors && r.errors.length) toast('warn', r.errors[0].error, 'Ошибки при переносе');
       else toast('ok', mode === 'copy' ? `Скопировано: ${r?.copied ?? items.length}` : `Перемещено: ${r?.moved ?? items.length}`);
       refreshBoth();
@@ -965,6 +966,15 @@ export default function App() {
     if (e.synthetic) { navigate(paneId, '..'); return; }
     if (e.isDir) { navigate(paneId, e.uri); return; }
     if (e.archive) { navigate(paneId, arcRoot(e.uri)); return; }
+    const extCfg = settingsRef.current.external;
+    if (extCfg?.enabled && extCfg.command) {
+      const ext = (e.name.split('.').pop() || '').toLowerCase();
+      const list = String(extCfg.extensions || '').split(/[,\s]+/).map((x) => x.trim().replace(/^\./, '').toLowerCase()).filter(Boolean);
+      if (list.includes('*') || list.includes(ext)) {
+        try { await api.fs.openWith(e.uri, extCfg.command); return; }
+        catch (err) { toast('error', errText(err), 'Внешний редактор'); }
+      }
+    }
     try { await api.fs.open(e.uri); } catch (err) { toast('error', errText(err), 'Не удалось открыть файл'); }
   };
 
@@ -1539,6 +1549,10 @@ export default function App() {
               onManageTemplates={(c) => setDialog({ type: 'templates', connection: c })}
               onManageLocalTemplates={() => setDialog({ type: 'settings', tab: 'templates' })}
               onOpenInFiles={(sess) => { void openTerminalInFiles(sess); }}
+              quickWidth={(settings.ui as any).quickPanelWidth || 236}
+              onQuickResize={(w) => patchSettings({ ui: { quickPanelWidth: w } })}
+              groupColors={settings.templateGroupColors || {}}
+              onEditTemplate={(t) => setDialog({ type: 'templateEdit', template: t })}
               onCwd={(id, p) => setTerminals((ts) => ts.map((t) => (t.id === id && t.cwd !== p ? { ...t, cwd: p } : t)))}
               quickOpen={!!(settings.ui as any).quickPanelOpen}
               onToggleQuick={() => patchSettings({ ui: { quickPanelOpen: !(settings.ui as any).quickPanelOpen } })}
@@ -1600,19 +1614,30 @@ export default function App() {
       {dialog?.type === 'transfer' && (
         <TransferDialog mode={dialog.mode} items={dialog.items} destUri={dialog.destUri} initialName={dialog.initialName} onClose={() => setDialog(null)} onConfirm={(dest, policy, name) => runTransfer(dialog.mode, dialog.items, dest, policy, name)} />
       )}
-      {dialog?.type === 'conflicts' && (
-        <Modal title="Конфликты имён" icon="warning" onClose={() => setDialog(null)}
-          footer={
-            <>
-              <button className="btn" onClick={() => setDialog(null)}>Отмена</button>
-              <button className="btn" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'skip', dialog.pending.newName)}>Пропустить</button>
-              <button className="btn" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'rename', dialog.pending.newName)}>Переименовать</button>
-              <button className="btn primary" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'overwrite', dialog.pending.newName)}>Перезаписать</button>
-            </>
-          }>
-          <div>Некоторые файлы уже существуют в папке назначения. Выберите действие для всех конфликтов.</div>
-        </Modal>
-      )}
+      {dialog?.type === 'conflicts' && (() => {
+        const pending = dialog.pending;
+        const choose = (policy: string) => {
+          if (rememberConflict) sessionPolicyRef.current = policy;
+          runTransfer(pending.mode, pending.items, pending.destUri, policy, pending.newName);
+        };
+        return (
+          <Modal title="Конфликты имён" icon="warning" onClose={() => setDialog(null)}
+            footer={
+              <>
+                <button className="btn" onClick={() => setDialog(null)}>Отмена</button>
+                <button className="btn" onClick={() => choose('skip')}>Пропустить</button>
+                <button className="btn" onClick={() => choose('rename')}>Переименовать</button>
+                <button className="btn primary" onClick={() => choose('overwrite')}>Перезаписать</button>
+              </>
+            }>
+            <div>Некоторые файлы уже существуют в папке назначения. Выберите действие для всех конфликтов.</div>
+            <label className="checkbox" style={{ marginTop: 10 }}>
+              <input type="checkbox" checked={rememberConflict} onChange={(e) => setRememberConflict(e.target.checked)} />
+              Не спрашивать в рамках текущей сессии (применять выбранное действие)
+            </label>
+          </Modal>
+        );
+      })()}
       {dialog?.type === 'mkdir' && <MkdirDialog onClose={() => setDialog(null)} onConfirm={mkdir} />}
       {dialog?.type === 'newfile' && <NewFileDialog onClose={() => setDialog(null)} onConfirm={newFile} />}
       {dialog?.type === 'rename' && <RenameDialog current={dialog.item.name} onClose={() => setDialog(null)} onConfirm={(n) => rename(dialog.item, n)} />}
@@ -1643,6 +1668,19 @@ export default function App() {
               setDialog(null);
               toast('ok', name, 'Группа создана');
             }
+          }}
+        />
+      )}
+      {dialog?.type === 'templateEdit' && (
+        <TemplateEditDialog
+          template={dialog.template}
+          groups={[...new Set([...(settings.templates || []), ...(settings.localTemplates || [])].map((t: any) => t.group).filter(Boolean))]}
+          onClose={() => setDialog(null)}
+          onSave={async (t: any) => {
+            await api.template.save(t, t.scope === 'local' ? 'local' : null);
+            setSettings(await api.settings.get());
+            setDialog(null);
+            toast('ok', 'Команда сохранена');
           }}
         />
       )}
@@ -1701,7 +1739,7 @@ export default function App() {
           initial={dialog.initial}
           current={currentLoc(activePane)}
           other={currentLoc(activePane === 'left' ? 'right' : 'left')}
-          groups={settings.connectionGroups || []}
+          groups={settings.bookmarkGroups || []}
           onSave={saveBookmark}
           onClose={() => setDialog(null)}
         />
