@@ -41,7 +41,7 @@ type Progress = { opId: string; title: string; name: string; bytes: number; tota
 type Loc = { kind: 'local' | 'sftp'; uri: string; connId?: string; path?: string; label: string };
 
 type DialogState =
-  | { type: 'transfer'; mode: 'copy' | 'move'; items: Entry[]; destUri: string }
+  | { type: 'transfer'; mode: 'copy' | 'move'; items: Entry[]; destUri: string; initialName?: string }
   | { type: 'mkdir' }
   | { type: 'rename'; item: Entry }
   | { type: 'delete'; items: Entry[] }
@@ -59,7 +59,7 @@ type DialogState =
   | { type: 'group'; initial?: { id?: string; name?: string; color?: string } }
   | { type: 'sudo'; tab: TabState }
   | { type: 'templates'; connection: Connection }
-  | { type: 'conflicts'; pending: { mode: 'copy' | 'move'; items: Entry[]; destUri: string } }
+  | { type: 'conflicts'; pending: { mode: 'copy' | 'move'; items: Entry[]; destUri: string; newName?: string } }
   | { type: 'newfile' }
   | { type: 'perm'; kind: 'chmod' | 'chown'; items: Entry[] }
   | null;
@@ -664,13 +664,19 @@ export default function App() {
     } catch (e) { toast('error', errText(e)); }
   };
 
-  const runTransfer = async (mode: 'copy' | 'move', items: Entry[], destUri: string, policy: string) => {
+  const runTransfer = async (mode: 'copy' | 'move', items: Entry[], destUri: string, policy: string, newName?: string) => {
     setDialog(null);
+    let target = destUri;
+    const clean = (newName || '').trim();
+    if (items.length === 1 && clean && clean !== items[0].name) {
+      try { target = await api.fs.join(destUri, clean); }
+      catch (e) { toast('error', errText(e), 'Не удалось собрать путь'); return; }
+    }
     const opId = 'op_' + uid();
     setProgress({ opId, title: mode === 'copy' ? 'Копирование' : 'Перемещение', name: '', bytes: 0, totalBytes: 0, files: 0, filesTotal: items.length });
     try {
-      const r = await api.fs.transfer({ uris: items.map((i) => i.uri), destUri, mode, policy, opId });
-      if (r && r.needsDecision) { setProgress(null); setDialog({ type: 'conflicts', pending: { mode, items, destUri } }); return; }
+      const r = await api.fs.transfer({ uris: items.map((i) => i.uri), destUri: target, mode, policy, opId });
+      if (r && r.needsDecision) { setProgress(null); setDialog({ type: 'conflicts', pending: { mode, items, destUri, newName: clean } }); return; }
       if (r && r.errors && r.errors.length) toast('warn', r.errors[0].error, 'Ошибки при переносе');
       else toast('ok', mode === 'copy' ? `Скопировано: ${r?.copied ?? items.length}` : `Перемещено: ${r?.moved ?? items.length}`);
       refreshBoth();
@@ -895,7 +901,7 @@ export default function App() {
     const other = paneId === 'left' ? 'right' : 'left';
     const otherTab = tabOf(other);
     if (!otherTab) return;
-    setDialog({ type: 'transfer', mode, items, destUri: otherTab.uri });
+    setDialog({ type: 'transfer', mode, items, destUri: otherTab.uri, initialName: items.length === 1 ? items[0].name : undefined });
   };
 
   const extractTarget = () => {
@@ -1270,6 +1276,81 @@ export default function App() {
   const sidebarSettings = { ...settings, __places: places } as any;
   const selCount = activeTab?.selected.length || 0;
 
+  const duplicateTab = (paneId: 'left' | 'right', tabId: string) => {
+    setPanes((prev) => {
+      if (!prev) return prev;
+      const pane = prev[paneId];
+      const idx = pane.tabs.findIndex((t) => t.id === tabId);
+      if (idx < 0) return prev;
+      const src = pane.tabs[idx];
+      const copyTab: TabState = {
+        ...src,
+        id: 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+        entries: [...src.entries],
+        selected: [...src.selected],
+        history: [...src.history]
+      };
+      const tabs = [...pane.tabs];
+      tabs.splice(idx + 1, 0, copyTab);
+      return { ...prev, [paneId]: { ...pane, tabs, activeId: copyTab.id } };
+    });
+  };
+
+  const closeOtherTabs = (paneId: 'left' | 'right', tabId: string) => {
+    setPanes((prev) => {
+      if (!prev) return prev;
+      const pane = prev[paneId];
+      const keep = pane.tabs.find((t) => t.id === tabId);
+      if (!keep) return prev;
+      return { ...prev, [paneId]: { ...pane, tabs: [keep], activeId: keep.id } };
+    });
+  };
+
+  const moveTabToPane = (from: 'left' | 'right', tabId: string, to: 'left' | 'right') => {
+    if (from === to) return;
+    setPanes((prev) => {
+      if (!prev) return prev;
+      const srcPane = prev[from];
+      const idx = srcPane.tabs.findIndex((t) => t.id === tabId);
+      if (idx < 0) return prev;
+      const moved = srcPane.tabs[idx];
+      let srcTabs = srcPane.tabs.filter((t) => t.id !== tabId);
+      // панель не должна остаться без вкладок: оставляем копию текущего каталога
+      if (!srcTabs.length) {
+        srcTabs = [{ ...moved, id: 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), selected: [], filter: '', cursor: 0, history: [moved.uri], hIdx: 0 }];
+      }
+      const srcActive = srcPane.activeId === tabId ? (srcTabs[Math.min(idx, srcTabs.length - 1)]?.id || srcTabs[0].id) : srcPane.activeId;
+      const dstPane = prev[to];
+      const dstTabs = [...dstPane.tabs, moved];
+      return {
+        ...prev,
+        [from]: { ...srcPane, tabs: srcTabs, activeId: srcActive },
+        [to]: { ...dstPane, tabs: dstTabs, activeId: moved.id }
+      };
+    });
+    setActivePane(to);
+  };
+
+  const moveTabToOther = (paneId: 'left' | 'right', tabId: string) => moveTabToPane(paneId, tabId, paneId === 'left' ? 'right' : 'left');
+
+  const openTerminalInFiles = async (sess: TerminalSession) => {
+    if (sess.kind === 'local') {
+      const p = sess.cwd || info?.special?.home;
+      if (p) navigate(activePaneRef.current, p, { newTab: true });
+      return;
+    }
+    const conn = settingsRef.current.connections.find((c) => c.id === sess.connId);
+    if (!conn) { toast('error', 'Профиль подключения не найден'); return; }
+    try {
+      const id = await ensureSession(conn.id);
+      const saved = sessionsRef.current.find((x) => x.id === id);
+      const cwd = sess.cwd && sess.cwd.startsWith('/') ? sess.cwd : (saved?.home || conn.defaultPath || '/');
+      navigate(activePaneRef.current, `sftp://${id}${cwd}`, { newTab: true });
+    } catch (e) {
+      toast('error', errText(e), 'SFTP: ошибка подключения');
+    }
+  };
+
   const paneProps = (id: 'left' | 'right') => ({
     pane: panes[id],
     active: activePane === id,
@@ -1294,7 +1375,12 @@ export default function App() {
     onTerminal: () => {},
     onTransfer: (m: 'upload' | 'download') => (m === 'upload' ? uploadToPane() : downloadFromPane()),
     onExtract: () => openExtractDialog(),
-    onToggleSudo: (t: TabState) => toggleSudo(t)
+    onToggleSudo: (t: TabState) => toggleSudo(t),
+    paneId: id,
+    onDuplicateTab: (tid: string) => duplicateTab(id, tid),
+    onCloseOtherTabs: (tid: string) => closeOtherTabs(id, tid),
+    onMoveTabToOther: (tid: string) => moveTabToOther(id, tid),
+    onDropTab: (from: 'left' | 'right', tid: string) => moveTabToPane(from, tid, id)
   });
 
   return (
@@ -1417,6 +1503,8 @@ export default function App() {
               localTemplates={localTemplates}
               onManageTemplates={(c) => setDialog({ type: 'templates', connection: c })}
               onManageLocalTemplates={() => setDialog({ type: 'settings', tab: 'templates' })}
+              onOpenInFiles={(sess) => { void openTerminalInFiles(sess); }}
+              onCwd={(id, p) => setTerminals((ts) => ts.map((t) => (t.id === id && t.cwd !== p ? { ...t, cwd: p } : t)))}
               quickOpen={!!(settings.ui as any).quickPanelOpen}
               onToggleQuick={() => patchSettings({ ui: { quickPanelOpen: !(settings.ui as any).quickPanelOpen } })}
               onCollapse={() => setTermOpen(false)}
@@ -1475,16 +1563,16 @@ export default function App() {
 
       {/* ---------------- dialogs ---------------- */}
       {dialog?.type === 'transfer' && (
-        <TransferDialog mode={dialog.mode} items={dialog.items} destUri={dialog.destUri} onClose={() => setDialog(null)} onConfirm={(dest, policy) => runTransfer(dialog.mode, dialog.items, dest, policy)} />
+        <TransferDialog mode={dialog.mode} items={dialog.items} destUri={dialog.destUri} initialName={dialog.initialName} onClose={() => setDialog(null)} onConfirm={(dest, policy, name) => runTransfer(dialog.mode, dialog.items, dest, policy, name)} />
       )}
       {dialog?.type === 'conflicts' && (
         <Modal title="Конфликты имён" icon="warning" onClose={() => setDialog(null)}
           footer={
             <>
               <button className="btn" onClick={() => setDialog(null)}>Отмена</button>
-              <button className="btn" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'skip')}>Пропустить</button>
-              <button className="btn" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'rename')}>Переименовать</button>
-              <button className="btn primary" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'overwrite')}>Перезаписать</button>
+              <button className="btn" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'skip', dialog.pending.newName)}>Пропустить</button>
+              <button className="btn" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'rename', dialog.pending.newName)}>Переименовать</button>
+              <button className="btn primary" onClick={() => runTransfer(dialog.pending.mode, dialog.pending.items, dialog.pending.destUri, 'overwrite', dialog.pending.newName)}>Перезаписать</button>
             </>
           }>
           <div>Некоторые файлы уже существуют в папке назначения. Выберите действие для всех конфликтов.</div>

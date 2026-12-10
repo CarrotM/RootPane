@@ -25,10 +25,11 @@ type Props = {
   onManageTemplates?: () => void;
   quickOpen?: boolean;
   onToggleQuick?: () => void;
+  onCwd?: (p: string) => void;
   onClose: () => void;
 };
 
-export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onClose }: Props) {
+export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onCwd, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -77,6 +78,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
   };
 
   useEffect(() => { setCwd(homePath || '~'); cwdRef.current = homePath || '~'; }, [homePath]);
+  useEffect(() => { onCwd?.(cwd); }, [cwd]);
   useEffect(() => { cwdRef.current = cwd; if (cwd) refreshDirs(cwd); }, [cwd]);
   useEffect(() => { dirsRef.current = dirs; }, [dirs]);
 
@@ -283,6 +285,16 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       }
     });
 
+    const onAction = (ev: any) => {
+      const d = ev && ev.detail;
+      if (!d || d.id !== sessionId) return;
+      if (d.action === 'copy') { const sel = term.getSelection(); if (sel) api.app.copy(sel); term.focus(); }
+      else if (d.action === 'paste') { api.app.paste().then((t: string) => { if (t) term.paste(t); term.focus(); }).catch(() => {}); }
+      else if (d.action === 'selectAll') { term.selectAll(); term.focus(); }
+      else if (d.action === 'clear') { send(''); term.focus(); }
+    };
+    window.addEventListener('rp-term-action', onAction as any);
+
     const offData = api.events.termData((p: any) => {
       if (p.id === sessionId) term.write(p.data);
     });
@@ -303,6 +315,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
 
     return () => {
       if (sugTimer.current) clearTimeout(sugTimer.current);
+      window.removeEventListener('rp-term-action', onAction as any);
       ro.disconnect();
       offData();
       offClosed();

@@ -10,17 +10,22 @@ export function TransferDialog({
   mode,
   items,
   destUri,
+  initialName,
   onConfirm,
   onClose
 }: {
   mode: 'copy' | 'move';
   items: Entry[];
   destUri: string;
-  onConfirm: (destUri: string, policy: string) => void;
+  initialName?: string;
+  onConfirm: (destUri: string, policy: string, name?: string) => void;
   onClose: () => void;
 }) {
   const [dest, setDest] = useState(destUri);
   const [policy, setPolicy] = useState('ask');
+  const single = items.length === 1;
+  const [name, setName] = useState(initialName || (single ? items[0].name : ''));
+  const badName = single && (/[\/]/.test(name) || !name.trim());
   const total = items.reduce((a, b) => a + (b.isDir ? 0 : b.size), 0);
   return (
     <Modal
@@ -31,7 +36,7 @@ export function TransferDialog({
         <>
           <span className="hint">{items.length} объектов · {fmtSize(total)}</span>
           <button className="btn" onClick={onClose}>Отмена</button>
-          <button className="btn primary" onClick={() => onConfirm(dest, policy)}>
+          <button className="btn primary" disabled={badName} onClick={() => onConfirm(dest, policy, single ? name.trim() : undefined)}>
             <Icon name={mode === 'copy' ? 'copy' : 'move'} size={14} />
             {mode === 'copy' ? 'Копировать' : 'Переместить'}
           </button>
@@ -41,6 +46,12 @@ export function TransferDialog({
       <Field label="Назначение">
         <input className="input mono" value={dest} onChange={(e) => setDest(e.target.value)} autoFocus />
       </Field>
+      {single && (
+        <Field label={items[0].isDir ? 'Имя папки в назначении' : 'Имя файла в назначении'} hint="можно изменить при копировании/перемещении">
+          <input className="input mono" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+      )}
+      {badName && <div className="field-error">Имя не должно быть пустым и не может содержать «/» или «\»</div>}
       <Field label="При совпадении имён">
         <select className="input" value={policy} onChange={(e) => setPolicy(e.target.value)}>
           <option value="ask">Спросить для каждого конфликта</option>

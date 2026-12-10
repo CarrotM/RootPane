@@ -24,6 +24,7 @@ export function LocalTerminal({
   onManageTemplates,
   quickOpen = false,
   onToggleQuick,
+  onCwd,
   theme,
   fontSize,
   fontFamily,
@@ -38,6 +39,7 @@ export function LocalTerminal({
   onManageTemplates?: () => void;
   quickOpen?: boolean;
   onToggleQuick?: () => void;
+  onCwd?: (p: string) => void;
   theme: 'dark' | 'light';
   fontSize: number;
   fontFamily: string;
@@ -53,6 +55,7 @@ export function LocalTerminal({
   const cwdRef = useRef(initialCwd);
   const atStartRef = useRef(true);
   const [cwd, setCwd] = useState(initialCwd);
+  useEffect(() => { onCwd?.(cwd); }, [cwd]);
   const [sug, setSug] = useState<Suggestion[]>([]);
   const suggRef = useRef<Suggestion[]>([]);
   const selRef = useRef(0);
@@ -209,6 +212,23 @@ export function LocalTerminal({
     });
 
     let acc = '';
+    const onAction = (ev: any) => {
+      const d = ev && ev.detail;
+      if (!d || d.id !== sessionId) return;
+      if (d.action === 'copy') { const sel = term.getSelection(); if (sel) api.app.copy(sel); term.focus(); }
+      else if (d.action === 'paste') { api.app.paste().then((t: string) => { if (t) term.paste(t); term.focus(); }).catch(() => {}); }
+      else if (d.action === 'selectAll') { term.selectAll(); term.focus(); }
+      else if (d.action === 'clear') {
+        term.clear();
+        lineRef.current = '';
+        setSugList([]);
+        atStartRef.current = false;
+        writePrompt();
+        term.focus();
+      }
+    };
+    window.addEventListener('rp-term-action', onAction as any);
+
     const offData = api.events.localData((p: any) => {
       if (p.id !== sessionId) return;
       if ((window as any).__RP_DEBUG_LOCAL) { ((window as any).__RP_LOG = (window as any).__RP_LOG || []).push(String(p.data || '').slice(0, 400)); }
@@ -332,6 +352,7 @@ export function LocalTerminal({
 
     return () => {
       if (sugTimer.current) clearTimeout(sugTimer.current);
+      window.removeEventListener('rp-term-action', onAction as any);
       clearTimeout(t);
       ro.disconnect();
       offData();

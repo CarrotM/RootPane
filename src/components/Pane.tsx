@@ -33,7 +33,12 @@ export function Pane({
   onTerminal,
   onTransfer,
   onExtract,
-  onToggleSudo
+  onToggleSudo,
+  paneId,
+  onDuplicateTab,
+  onCloseOtherTabs,
+  onMoveTabToOther,
+  onDropTab
 }: {
   pane: PaneState;
   active: boolean;
@@ -59,6 +64,11 @@ export function Pane({
   onTransfer: (mode: 'upload' | 'download') => void;
   onExtract: () => void;
   onToggleSudo: (tab: TabState) => void;
+  paneId: 'left' | 'right';
+  onDuplicateTab: (id: string) => void;
+  onCloseOtherTabs: (id: string) => void;
+  onMoveTabToOther: (id: string) => void;
+  onDropTab: (from: 'left' | 'right', tabId: string) => void;
 }) {
   const tab = pane.tabs.find((t) => t.id === pane.activeId) || pane.tabs[0];
   const [editingPath, setEditingPath] = useState(false);
@@ -70,11 +80,21 @@ export function Pane({
   const [cmdBusy, setCmdBusy] = useState(false);
   const [cmdHist, setCmdHist] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const cmdRef = useRef<HTMLInputElement>(null);
   const outRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { setEditingPath(false); setCmdOpen(false); setCmdLog([]); }, [tab.id]);
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setTabMenu(null); };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey); };
+  }, [tabMenu]);
+  const menuTab = tabMenu ? pane.tabs.find((t) => t.id === tabMenu.id) : null;
   useEffect(() => {
     let alive = true;
     setSpaceInfo(null);
@@ -167,10 +187,34 @@ export function Pane({
 
   return (
     <>
-      <div className={'pane' + (active ? '' : ' inactive')} onMouseDown={onActivate}>
+      <div
+        className={'pane' + (active ? '' : ' inactive')}
+        onMouseDown={onActivate}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('text/rp-tab')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
+        onDrop={(e) => {
+          const id = e.dataTransfer.getData('text/rp-tab');
+          const from = e.dataTransfer.getData('text/rp-pane') as 'left' | 'right';
+          if (!id || !from) return;
+          e.preventDefault();
+          if (from !== paneId) onDropTab(from, id);
+        }}
+      >
         <div className="tabstrip">
           {pane.tabs.map((t) => (
-            <div key={t.id} className={'tab' + (t.id === tab.id ? ' active' : '')} onClick={() => onSelectTab(t.id)} onAuxClick={(e) => { if (e.button === 1) onCloseTab(t.id); }} title={t.uri}>
+            <div
+              key={t.id}
+              className={'tab' + (t.id === tab.id ? ' active' : '')}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('text/rp-tab', t.id);
+                e.dataTransfer.setData('text/rp-pane', paneId);
+                e.dataTransfer.effectAllowed = 'move';
+              }}
+              onClick={() => onSelectTab(t.id)}
+              onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setTabMenu({ x: e.clientX, y: e.clientY, id: t.id }); }}
+              onAuxClick={(e) => { if (e.button === 1) onCloseTab(t.id); }}
+              title={t.uri}
+            >
               <span className="tab-kind"><Icon name={t.kind === 'sftp' ? 'server' : t.kind === 'arc' ? 'archive' : 'folder'} size={12} /></span>
               <span className="tab-label">{tabLabel(t)}</span>
               {pane.tabs.length > 1 && (
@@ -325,6 +369,35 @@ export function Pane({
           {isSftp && tab.homePath && <span>home: {tab.homePath}</span>}
         </div>
       </div>
+      {tabMenu && menuTab && (
+        <div
+          className="ctxmenu"
+          style={{ position: 'fixed', left: Math.min(tabMenu.x, window.innerWidth - 260), top: Math.min(tabMenu.y, window.innerHeight - 230), zIndex: 300, minWidth: 240 }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="ctx-label">{tabLabel(menuTab)}</div>
+          <div className="ctx-item" onClick={() => { onDuplicateTab(menuTab.id); setTabMenu(null); }}>
+            <Icon name="copy" size={13} />Дублировать вкладку
+          </div>
+          <div className="ctx-item" onClick={() => { onMoveTabToOther(menuTab.id); setTabMenu(null); }}>
+            <Icon name="move" size={13} />Переместить на другую панель
+          </div>
+          <div className="ctx-sep" />
+          <div className="ctx-item" onClick={() => { navigator.clipboard.writeText(menuTab.uri).catch(() => {}); setTabMenu(null); }}>
+            <Icon name="copy" size={13} />Копировать путь
+          </div>
+          <div className="ctx-item" onClick={() => { onNewTab(); setTabMenu(null); }}>
+            <Icon name="plus" size={13} />Новая вкладка
+          </div>
+          <div className="ctx-sep" />
+          <div className="ctx-item" onClick={() => { onCloseOtherTabs(menuTab.id); setTabMenu(null); }} style={pane.tabs.length < 2 ? { opacity: 0.45, pointerEvents: 'none' } : undefined}>
+            <Icon name="check" size={13} />Закрыть другие вкладки
+          </div>
+          <div className="ctx-item" onClick={() => { onCloseTab(menuTab.id); setTabMenu(null); }}>
+            <Icon name="x" size={13} />Закрыть вкладку
+          </div>
+        </div>
+      )}
     </>
   );
 }

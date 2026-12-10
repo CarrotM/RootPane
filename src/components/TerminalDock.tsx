@@ -35,6 +35,8 @@ export function TerminalDock({
   localTemplates = [],
   onManageTemplates,
   onManageLocalTemplates,
+  onOpenInFiles,
+  onCwd,
   quickOpen = false,
   onToggleQuick,
   onCollapse
@@ -55,12 +57,31 @@ export function TerminalDock({
   localTemplates?: ScopedTemplate[];
   onManageTemplates: (c: Connection) => void;
   onManageLocalTemplates?: () => void;
+  onOpenInFiles?: (s: TerminalSession) => void;
+  onCwd?: (id: string, p: string) => void;
   quickOpen?: boolean;
   onToggleQuick?: () => void;
   onCollapse: () => void;
 }) {
   const dragRef = React.useRef<{ startY: number; startH: number } | null>(null);
   const [pick, setPick] = React.useState(false);
+  const [termMenu, setTermMenu] = React.useState<{ x: number; y: number; id: string } | null>(null);
+
+  React.useEffect(() => {
+    if (!termMenu) return;
+    const close = () => setTermMenu(null);
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setTermMenu(null); };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', key); };
+  }, [termMenu]);
+
+  const menuSession = termMenu ? sessions.find((x) => x.id === termMenu.id) : null;
+  const termAction = (action: string) => {
+    if (!termMenu) return;
+    window.dispatchEvent(new CustomEvent('rp-term-action', { detail: { id: termMenu.id, action } }));
+    setTermMenu(null);
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
     dragRef.current = { startY: e.clientY, startH: height };
@@ -145,7 +166,12 @@ export function TerminalDock({
           </div>
         )}
         {sessions.map((s) => (
-          <div key={s.id} className={'dock-term-pane' + (s.id === activeId ? ' active' : '')} style={{ display: s.id === activeId ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}>
+          <div
+            key={s.id}
+            className={'dock-term-pane' + (s.id === activeId ? ' active' : '')}
+            style={{ display: s.id === activeId ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}
+            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setTermMenu({ x: e.clientX, y: e.clientY, id: s.id }); }}
+          >
             {s.kind === 'local' ? (
               <LocalTerminal
                 sessionId={s.id}
@@ -156,6 +182,7 @@ export function TerminalDock({
                 quickOpen={quickOpen}
                 onToggleQuick={onToggleQuick}
                 onManageTemplates={onManageLocalTemplates}
+                onCwd={(p) => onCwd?.(s.id, p)}
                 theme={theme}
                 fontSize={settings.terminal.fontSize}
                 fontFamily={settings.terminal.fontFamily}
@@ -176,12 +203,37 @@ export function TerminalDock({
                 quickOpen={quickOpen}
                 onToggleQuick={onToggleQuick}
                 onManageTemplates={() => onManageTemplates(s.connection as Connection)}
+                onCwd={(p) => onCwd?.(s.id, p)}
                 onClose={() => onClose(s.id)}
               />
             )}
           </div>
         ))}
       </div>
+      {termMenu && menuSession && (
+        <div
+          className="ctxmenu"
+          style={{ position: 'fixed', left: Math.min(termMenu.x, window.innerWidth - 280), top: Math.min(termMenu.y, window.innerHeight - 300), zIndex: 300, minWidth: 250 }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="ctx-label">{menuSession.kind === 'local' ? 'Локальный терминал' : `${menuSession.connection?.user || ''}@${menuSession.connection?.host || ''}`}</div>
+          <div className="ctx-item" onClick={() => { setTermMenu(null); onOpenInFiles?.(menuSession); }}>
+            <Icon name="folder" size={13} />Открыть в файловом менеджере
+          </div>
+          <div className="ctx-sep" />
+          <div className="ctx-item" onClick={() => termAction('copy')}><Icon name="copy" size={13} />Копировать<span className="k">Ctrl+C</span></div>
+          <div className="ctx-item" onClick={() => termAction('paste')}><Icon name="edit" size={13} />Вставить<span className="k">Ctrl+V</span></div>
+          <div className="ctx-item" onClick={() => termAction('selectAll')}><Icon name="check" size={13} />Выделить всё</div>
+          <div className="ctx-item" onClick={() => termAction('clear')}><Icon name="trash" size={13} />Очистить<span className="k">Ctrl+K</span></div>
+          <div className="ctx-sep" />
+          <div className="ctx-item" onClick={() => { setTermMenu(null); onNewLocal(); }}>
+            <Icon name="plus" size={13} />Новая локальная вкладка
+          </div>
+          <div className="ctx-item" onClick={() => { setTermMenu(null); onClose(menuSession.id); }}>
+            <Icon name="x" size={13} />Закрыть вкладку
+          </div>
+        </div>
+      )}
     </div>
   );
 }
