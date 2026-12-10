@@ -162,9 +162,15 @@ async function installMac(dmg) {
 async function installFile(file) {
   emit({ status: 'installing', path: file });
   if (process.platform === 'win32') {
+    const exe = app.getPath('exe');
     const child = spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true });
-    child.unref();
-    setTimeout(() => app.exit(0), 800);
+    child.on('error', () => app.exit(0));
+    child.on('exit', () => {
+      // после тихой установки запускаем новую версию
+      try { spawn(exe, [], { detached: true, stdio: 'ignore' }).unref(); } catch (_) {}
+      app.exit(0);
+    });
+    setTimeout(() => { try { spawn(exe, [], { detached: true, stdio: 'ignore' }).unref(); } catch (_) {} app.exit(0); }, 180000);
     return;
   }
   if (process.platform === 'darwin') {
