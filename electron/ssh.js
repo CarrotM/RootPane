@@ -35,7 +35,7 @@ function resolveConnection(input) {
   let proxyJump = conn.proxyJump || '';
   const aliasName = conn.configAlias || conn.host;
   if (aliasName) {
-    const rec = sshconfig.resolveAlias(aliasName);
+    const rec = sshconfig.resolveAlias(aliasName) || sshconfig.findByHost(host || aliasName, user);
     if (rec) {
       if (!host || conn.useConfigHost) host = rec.host || host;
       if (!user) user = rec.user;

@@ -78,6 +78,7 @@ export default function App() {
   const sessionPolicyRef = useRef<string>('');
   const [rememberConflict, setRememberConflict] = useState(false);
   const [focusFlash, setFocusFlash] = useState('');
+  const [externalAsk, setExternalAsk] = useState<{ uri: string; temp: string; name: string } | null>(null);
   const focusFlashTimer = useRef<any>(null);
   const collapsedSectionsRef = useRef<string[]>([]);
   const [updateInfo, setUpdateInfo] = useState<any>(null);
@@ -130,6 +131,13 @@ export default function App() {
     }));
     return () => { if (typeof off === 'function') off(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const off = (window as any).api?.onExternalChanged?.((payload: any) => {
+      if (payload && payload.uri && payload.temp) setExternalAsk((prev) => prev || payload);
+    });
+    return () => { if (typeof off === 'function') off(); };
   }, []);
 
   /* ---------------------------------- theme ---------------------------------- */
@@ -325,31 +333,39 @@ export default function App() {
         ]);
         await refreshDrives();
 
-        // восстановление терминалов (опция «Запоминать терминалы»)
+        // восстановление терминалов — фоном, не задерживая старт приложения
         const savedTerms = st.terminal?.restore ? (st.terminal.sessions || []) : [];
         if (savedTerms.length) {
-          const restored: TerminalSession[] = [];
-          for (const d of savedTerms.slice(0, 8)) {
-            try {
-              if (d.kind === 'local') {
-                const r = await api.local.start({ cwd: d.cwd });
-                restored.push({ id: r.id, connId: 'local', title: r.shellName || d.title || 'Терминал', kind: 'local', alive: true, shellName: r.shellName, flavor: r.flavor, cwd: (r as any).cwd || d.cwd });
-              } else if (d.connId) {
-                const c = (st.connections || []).find((x: Connection) => x.id === d.connId);
-                if (!c) continue;
-                const r = await api.ssh.shellOpen(c);
-                restored.push({ id: r.id, connId: c.id, title: c.name || c.host, connection: c, alive: true });
+          setTimeout(() => {
+            void (async () => {
+              const slots = await Promise.all(savedTerms.slice(0, 8).map(async (d: any) => {
+                try {
+                  if (d.kind === 'local') {
+                    const r = await api.local.start({ cwd: d.cwd });
+                    return { id: r.id, connId: 'local', title: r.shellName || d.title || 'Терминал', kind: 'local' as const, alive: true, shellName: r.shellName, flavor: r.flavor, cwd: (r as any).cwd || d.cwd };
+                  }
+                  if (d.connId) {
+                    const c = (st.connections || []).find((x: Connection) => x.id === d.connId);
+                    if (!c) return null;
+                    const r = await api.ssh.shellOpen(c);
+                    return { id: r.id, connId: c.id, title: c.name || c.host, connection: c, alive: true };
+                  }
+                } catch (_) {}
+                return null;
+              }));
+              const restored = slots.filter(Boolean) as TerminalSession[];
+              if (restored.length) {
+                setTerminals(restored);
+                const idx = Number.isFinite(st.terminal.activeSession) ? Math.min(st.terminal.activeSession, restored.length - 1) : restored.length - 1;
+                setActiveTerm(restored[Math.max(0, idx)].id);
+                setTermOpen(true);
               }
-            } catch (_) {}
-          }
-          if (restored.length) {
-            setTerminals(restored);
-            const idx = Number.isFinite(st.terminal.activeSession) ? Math.min(st.terminal.activeSession, restored.length - 1) : restored.length - 1;
-            setActiveTerm(restored[Math.max(0, idx)].id);
-            setTermOpen(true);
-          }
+              termsReadyRef.current = true;
+            })();
+          }, 60);
+        } else {
+          termsReadyRef.current = true;
         }
-        termsReadyRef.current = true;
       } catch (e) {
         toast('error', errText(e));
       }
@@ -1815,6 +1831,27 @@ export default function App() {
             <button className="btn sm" onClick={() => setUpdateInfo(null)}>Позже</button>
           </div>
         </div>
+      )}
+      {externalAsk && (
+        <Modal title="Файл изменён во внешнем редакторе" icon="save" width={480} onClose={() => setExternalAsk(null)}
+          footer={<>
+            <button className="btn" onClick={() => setExternalAsk(null)}>Позже</button>
+            <button className="btn primary" onClick={async () => {
+              const ask = externalAsk;
+              setExternalAsk(null);
+              try {
+                await api.fs.externalApply(ask.uri, ask.temp);
+                toast('ok', 'Файл загружен: ' + ask.name, 'Внешний редактор');
+                const tab = tabOf(activePaneRef.current);
+                if (tab) fetchInto(activePaneRef.current, tab.id, tab.uri);
+              } catch (e) { toast('error', errText(e), 'Внешний редактор'); }
+            }}><Icon name="upload" size={13} />Загрузить на сервер</button>
+          </>}>
+          <div style={{ lineHeight: 1.55 }}>
+            Файл <b>{externalAsk.name}</b> сохранён во внешнем редакторе.<br />
+            Загрузить обновлённое содержимое обратно?
+          </div>
+        </Modal>
       )}
       {focusFlash && <div className="focus-flash">{focusFlash}</div>}
       <Toasts toasts={toasts} onClose={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />

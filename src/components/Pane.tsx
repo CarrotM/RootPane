@@ -216,7 +216,7 @@ export function Pane({
               title={t.uri}
             >
               <span className="tab-kind"><Icon name={t.kind === 'sftp' ? 'server' : t.kind === 'arc' ? 'archive' : 'folder'} size={12} /></span>
-              <span className="tab-label">{tabLabel(t)}</span>
+              <span className="tab-label" style={{ color: (() => { const c = settings.connections.find((x) => x.id === t.connId); const g = c?.groupId ? settings.connectionGroups.find((x) => x.id === c.groupId) : null; return c?.color || g?.color || undefined; })() }}>{tabLabel(t)}</span>
               {pane.tabs.length > 1 && (
                 <span className="tab-close" onClick={(e) => { e.stopPropagation(); onCloseTab(t.id); }}><Icon name="x" size={11} /></span>
               )}

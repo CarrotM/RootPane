@@ -192,7 +192,12 @@ class Store {
         if (!this.cache.syncthing) this.cache.syncthing = { ...DEFAULTS.syncthing };
         this.cache.syncthing.apiKey = secrets.syncthingApiKey;
       } else if (this.cache?.syncthing?.apiKey) {
-        fs.writeFileSync(this.secretsPath(), JSON.stringify({ syncthingApiKey: this.cache.syncthing.apiKey }, null, 2), 'utf8');
+        fs.writeFileSync(this.secretsPath(), JSON.stringify({ syncthingApiKey: this.cache.syncthing.apiKey, keyPaths: {} }, null, 2), 'utf8');
+      }
+      if (secrets && secrets.keyPaths) {
+        for (const c of (this.cache.connections || [])) {
+          if (c && c.id && secrets.keyPaths[c.id]) c.keyPath = secrets.keyPaths[c.id];
+        }
       }
     } catch (_) {}
     if (!Array.isArray(this.cache.connections)) this.cache.connections = [];
@@ -251,10 +256,13 @@ class Store {
     // API-ключ Syncthing не должен уезжать в общий config.json
     try {
       const key = this.cache?.syncthing?.apiKey || '';
-      fs.writeFileSync(this.secretsPath(), JSON.stringify({ syncthingApiKey: key }, null, 2), 'utf8');
+      const keyPaths = {};
+      for (const c of (this.cache.connections || [])) if (c && c.id) keyPaths[c.id] = c.keyPath || '';
+      fs.writeFileSync(this.secretsPath(), JSON.stringify({ syncthingApiKey: key, keyPaths }, null, 2), 'utf8');
     } catch (_) {}
     const clean = JSON.parse(JSON.stringify(this.cache));
     if (clean.syncthing) clean.syncthing.apiKey = '';
+    for (const c of (clean.connections || [])) if (c) c.keyPath = '';
     const tmp = this.configPath + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(clean, null, 2), 'utf8');
     fs.renameSync(tmp, this.configPath);

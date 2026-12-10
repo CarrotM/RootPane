@@ -9,9 +9,19 @@ const { pathToFileURL } = require('url');
 const { Readable } = require('stream');
 const { spawn } = require('child_process');
 
+function spawnDetachedShell(commandLine) {
+  try {
+    const child = spawn(commandLine, { detached: true, stdio: 'ignore', cwd: os.homedir(), shell: true });
+    child.on('error', () => {});
+    child.unref();
+    return true;
+  } catch (_) { return false; }
+}
+
 function spawnDetached(bin, args) {
   try {
-    const child = spawn(bin, args, { detached: true, stdio: 'ignore', cwd: os.homedir() });
+    const shell = /\.(cmd|bat)$/i.test(bin);
+    const child = spawn(bin, args, { detached: true, stdio: 'ignore', cwd: os.homedir(), shell });
     child.on('error', () => {});
     child.unref();
     return true;
@@ -160,6 +170,44 @@ async function installedApps() {
   } catch (_) {}
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out.slice(0, 500);
+}
+
+
+const externalWatches = new Map();
+function tokenizeCommand(cmd) {
+  const out = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(String(cmd || '')))) out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+
+async function openInExternal(uri, command) {
+  const src = await vfs.tempLocal(uri);
+  const dir = path.join(os.homedir(), '.rootpane', 'external');
+  await fsp.mkdir(dir, { recursive: true }).catch(() => {});
+  const temp = path.join(dir, Date.now().toString(36) + '-' + path.basename(src));
+  await fsp.copyFile(src, temp);
+  const cmd = String(command || '').trim();
+  if (!cmd) throw new Error('Не задана команда внешнего редактора');
+  if (process.platform === 'darwin' && /\.app$/i.test(cmd)) {
+spawnDetached('open', ['-a', cmd, temp]);
+  } else {
+    const parts = fs.existsSync(cmd) ? [cmd] : tokenizeCommand(cmd);
+    if (!parts.length) throw new Error('Не задана команда внешнего редактора');
+spawnDetached(parts[0], [...parts.slice(1), temp]);
+  }
+  let last = Date.now();
+  externalWatches.set(temp, uri);
+  try {
+    fs.watchFile(temp, { interval: 700 }, (curr, prev) => {
+      if (!curr || !curr.mtimeMs || curr.mtimeMs === prev.mtimeMs) return;
+      if (Date.now() - last < 900) return;
+      last = Date.now();
+      send('external:changed', { uri, temp, name: path.basename(src) });
+    });
+  } catch (_) {}
+  return temp;
 }
 
 function createWindow() {
@@ -427,13 +475,13 @@ app.whenReady().then(() => {
   handle('fs:writeChunk', ({ uri, offset, oldLength, text, encoding }) => vfs.writeChunk(uri, offset, oldLength, text, encoding));
   handle('fs:readChunkText', (uri, offset, length, encoding, align) => vfs.readChunkText(uri, offset, length, encoding, align));
   handle('fs:open', (uri) => vfs.openExternal(uri));
-  handle('fs:openWith', async ({ uri, command }) => {
-    const file = await vfs.tempLocal(uri);
-    const parts = String(command || '').trim().split(/\s+/).filter(Boolean);
-    if (!parts.length) throw new Error('Не задана команда внешнего редактора');
-    const bin = parts.shift();
-    spawnDetached(bin, [...parts, file]);
-    return file;
+  handle('fs:openWith', async ({ uri, command }) => openInExternal(uri, command));
+  handle('fs:externalApply', async ({ uri, temp }) => {
+    const text = await fsp.readFile(temp, 'utf8');
+    await vfs.writeText(uri, text, 'utf8');
+    try { fs.unwatchFile(temp); } catch (_) {}
+    externalWatches.delete(temp);
+    return true;
   });
   handle('fs:reveal', (uri) => { const d = vfs.parse(uri); return fsops.revealPath(d.path); });
   handle('fs:search', (uri, query, opts) => vfs.search(uri, query, opts));

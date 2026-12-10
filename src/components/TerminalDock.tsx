@@ -115,7 +115,7 @@ export function TerminalDock({
           {sessions.map((s) => (
             <div key={s.id} className={'dock-tab' + (s.id === activeId ? ' active' : '')} onClick={() => onActivate(s.id)} onAuxClick={(e) => { if (e.button === 1) onClose(s.id); }}>
               <span className={'dot' + (s.alive ? '' : ' dead')} />
-              <span className="tl">{s.title}</span>
+              <span className="tl" style={{ color: s.connection?.color || undefined }}>{s.title}</span>
               <span className="x" onClick={(e) => { e.stopPropagation(); onClose(s.id); }}><Icon name="x" size={11} /></span>
             </div>
           ))}

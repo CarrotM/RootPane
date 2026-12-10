@@ -69,6 +69,16 @@ function resolveAlias(alias) {
   return exact || null;
 }
 
+/** Найти запись по реальному хосту/пользователю, не только по alias. */
+function findByHost(host, user) {
+  if (!host) return null;
+  const { hosts } = parseConfig();
+  const h = String(host).toLowerCase();
+  const u = String(user || '').toLowerCase();
+  const exact = hosts.find((r) => (String(r.host || '').toLowerCase() === h || String(r.alias || '').toLowerCase() === h) && (!u || !r.user || String(r.user).toLowerCase() === u));
+  return exact || null;
+}
+
 function listKeys() {
   const dir = sshDir();
   const res = [];

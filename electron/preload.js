@@ -32,6 +32,11 @@ contextBridge.exposeInMainWorld('api', {
     pickApp: () => call('app:pickApp'),
     openExternal: (url) => call('shell:openExternal', url)
   },
+  onExternalChanged: (cb) => {
+    const h = (_e, payload) => cb(payload);
+    ipcRenderer.on('external:changed', h);
+    return () => ipcRenderer.removeListener('external:changed', h);
+  },
   onSettingsExternal: (cb) => {
     const h = () => cb();
     ipcRenderer.on('settings:external', h);
@@ -85,6 +90,7 @@ contextBridge.exposeInMainWorld('api', {
     readChunkText: (uri, off, len, enc, align) => call('fs:readChunkText', uri, off, len, enc, align),
     open: (uri) => call('fs:open', uri),
     openWith: (uri, command) => call('fs:openWith', { uri, command }),
+    externalApply: (uri, temp) => call('fs:externalApply', { uri, temp }),
     reveal: (uri) => call('fs:reveal', uri),
     search: (uri, q, opts) => call('fs:search', uri, q, opts),
     space: (uri) => call('fs:space', uri),

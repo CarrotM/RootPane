@@ -87,15 +87,17 @@ export function BookmarkDialog({
           <input type="color" value={color || '#5b9dff'} onChange={(e) => setColor(e.target.value)} style={{ width: 34, height: 26, background: 'transparent', border: 0, cursor: 'pointer' }} />
         </div>
       </Field>
-      <div className="field">
-        <label>Состав</label>
-        <div className="list-box">
-          <div className="lb-item"><Icon name="folder" size={13} /><span className="grow">{current.label}</span><span className="sub">{current.kind}</span></div>
-          {(asGroup || initial?.kind === 'group') && other && (
-            <div className="lb-item"><Icon name="folder" size={13} /><span className="grow">{other.label}</span><span className="sub">{other.kind}</span></div>
-          )}
+      {!initial && (
+        <div className="field">
+          <label>Состав</label>
+          <div className="list-box">
+            <div className="lb-item"><Icon name="folder" size={13} /><span className="grow">{current.label}</span><span className="sub">{current.kind}</span></div>
+            {(asGroup || initial?.kind === 'group') && other && (
+              <div className="lb-item"><Icon name="folder" size={13} /><span className="grow">{other.label}</span><span className="sub">{other.kind}</span></div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
       {!initial && <div className="field-hint">Для SFTP сохраняется сервер и каталог — при открытии сессия поднимется автоматически.</div>}
     </Modal>
   );

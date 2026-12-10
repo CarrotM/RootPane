@@ -333,7 +333,7 @@ export function SettingsDialog({
 function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onPatch: (p: any) => Promise<void>; scope: 'local' | { connectionId: string } | null }) {
   const [q, setQ] = useState('');
   const [draft, setDraft] = useState<{ id?: string; name: string; command: string; autoSend: boolean; hotkey?: string; group?: string }>({ name: '', command: '', autoSend: true, hotkey: '', group: '' });
-  const all = (scope === 'local' ? (settings.localTemplates || []) : (typeof scope === 'object' ? ((settings.connections.find((c) => c.id === scope.connectionId)?.templates) || []) : (settings.templates || [])));
+  const all = (scope === 'local' ? (settings.localTemplates || []) : (!!scope && typeof scope === 'object' ? ((settings.connections.find((c) => c.id === scope.connectionId)?.templates) || []) : (settings.templates || [])));
   const colors = settings.templateGroupColors || {};
   const allGroups = [...new Set([...all.map((t) => t.group).filter(Boolean), ...Object.keys(colors)])] as string[];
   const [newGroup, setNewGroup] = useState('');
@@ -349,7 +349,7 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
     const st = await api.settings.get();
     const nextColors = { ...(st.templateGroupColors || {}) };
     delete nextColors[name];
-    await onPatch(scope === 'local' ? { localTemplates: st.localTemplates, templateGroupColors: nextColors } : (typeof scope === 'object' ? { connections: st.connections, templateGroupColors: nextColors } : { templates: st.templates, templateGroupColors: nextColors }));
+    await onPatch(scope === 'local' ? { localTemplates: st.localTemplates, templateGroupColors: nextColors } : (!!scope && typeof scope === 'object' ? { connections: st.connections, templateGroupColors: nextColors } : { templates: st.templates, templateGroupColors: nextColors }));
   };
   const list = all.filter((t) => !q.trim() || (t.name + ' ' + t.command + ' ' + (t.group || '')).toLowerCase().includes(q.trim().toLowerCase()));
 
@@ -358,7 +358,7 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
     const t: Template = { id: draft.id || 't_' + Date.now().toString(36), name: draft.name.trim() || draft.command.slice(0, 30), command: draft.command.trim(), autoSend: draft.autoSend, hotkey: draft.hotkey || '', group: (draft.group || '').trim() };
     await api.template.save(t, scope);
     const st = await api.settings.get();
-    onPatch(scope === 'local' ? { localTemplates: st.localTemplates } : (typeof scope === 'object' ? { connections: st.connections } : { templates: st.templates }));
+    onPatch(scope === 'local' ? { localTemplates: st.localTemplates } : (!!scope && typeof scope === 'object' ? { connections: st.connections } : { templates: st.templates }));
     setDraft({ name: '', command: '', autoSend: true, hotkey: '', group: '' });
   };
 
@@ -369,7 +369,7 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
       </div>
       <div className="flex" style={{ marginBottom: 8 }}>
         <input className="input" placeholder="Поиск шаблона…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1 }} />
-        <span className="badge">{all.length} {scope === 'local' ? 'локальных' : (typeof scope === 'object' ? 'на сервере' : 'общих')}</span>
+        <span className="badge">{all.length} {scope === 'local' ? 'локальных' : (!!scope && typeof scope === 'object' ? 'на сервере' : 'общих')}</span>
       </div>
       <div className="list-box" style={{ maxHeight: 260, marginBottom: 12 }}>
         {list.length === 0 && <div className="lb-item"><span className="sub">Шаблонов нет</span></div>}
@@ -378,7 +378,7 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
             <span className={'tpl-mode ' + (t.autoSend !== false ? 'auto' : 'insert')}><Icon name={t.autoSend !== false ? 'play' : 'edit'} size={10} /></span>
             <span className="grow"><b style={{ fontWeight: 550 }}>{t.name}</b>{t.hotkey && <span className="badge" style={{ marginLeft: 6 }}>{formatSpec(t.hotkey)}</span>}<span className="sub" style={{ marginLeft: 8 }}>{t.command}</span></span>
             <button className="icon-btn sm" title="Изменить" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false, hotkey: t.hotkey || '', group: t.group || '' })}><Icon name="edit" size={12} /></button>
-            <button className="icon-btn sm danger" title="Удалить" onClick={async () => { await api.template.remove(t.id, scope); const st = await api.settings.get(); onPatch(scope === 'local' ? { localTemplates: st.localTemplates } : (typeof scope === 'object' ? { connections: st.connections } : { templates: st.templates })); }}><Icon name="trash" size={12} /></button>
+            <button className="icon-btn sm danger" title="Удалить" onClick={async () => { await api.template.remove(t.id, scope); const st = await api.settings.get(); onPatch(scope === 'local' ? { localTemplates: st.localTemplates } : (!!scope && typeof scope === 'object' ? { connections: st.connections } : { templates: st.templates })); }}><Icon name="trash" size={12} /></button>
           </div>
         ))}
       </div>
