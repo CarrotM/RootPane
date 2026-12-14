@@ -36,7 +36,7 @@ export type TabState = {
   id: string;
   uri: string;
   label: string;
-  kind: 'local' | 'sftp' | 'arc';
+  kind: 'local' | 'sftp' | 'arc' | 'chooser';
   entries: Entry[];
   resolvedUri?: string;
   loading: boolean;

@@ -20,6 +20,10 @@ function canSudo(sessionId) {
   return !!(s && s.sudoPassword);
 }
 
+function isPermError(e) {
+  return /EACCES|EPERM|Permission denied|permission denied|Access denied/i.test(String((e && e.message) || e || ''));
+}
+
 function parse(uri) {
   if (!uri) return { kind: 'local', path: '' };
   if (typeof uri === 'string' && uri.startsWith('sftp://')) {
@@ -150,7 +154,13 @@ async function mkdir(uri, folderName) {
   const target = folderName ? join(uri, folderName) : uri;
   const t = parse(target);
   if (t.kind === 'local') { await fsops.mkdir(t.path); return t.path; }
-  if (t.kind === 'sftp') return ssh.sftpMkdir(t.sessionId, t.path);
+  if (t.kind === 'sftp') {
+    try { return await ssh.sftpMkdir(t.sessionId, t.path); }
+    catch (e) {
+      if (!canSudo(t.sessionId) || !isPermError(e)) throw e;
+      return ssh.sudoMkdir(t.sessionId, t.path);
+    }
+  }
   throw new Error('Нельзя создавать папки внутри архива');
 }
 
@@ -158,7 +168,15 @@ async function rename(uri, newName) {
   const d = parse(uri);
   const dest = join(parent(uri), newName);
   if (d.kind === 'local') { await fsp.rename(d.path, dest); return dest; }
-  if (d.kind === 'sftp') { await ssh.sftpRename(d.sessionId, d.path, path.posix.join(path.posix.dirname(d.path), newName)); return sftpUri(d.sessionId, path.posix.join(path.posix.dirname(d.path), newName)); }
+  if (d.kind === 'sftp') {
+    const dst = path.posix.join(path.posix.dirname(d.path), newName);
+    try { await ssh.sftpRename(d.sessionId, d.path, dst); }
+    catch (e) {
+      if (!canSudo(d.sessionId) || !isPermError(e)) throw e;
+      await ssh.sudoRename(d.sessionId, d.path, dst);
+    }
+    return sftpUri(d.sessionId, dst);
+  }
   throw new Error('Переименование внутри архива недоступно');
 }
 
@@ -184,8 +202,17 @@ async function remove(uris, opts = {}) {
   }
   for (const [sid, paths] of bySession) {
     const r = await ssh.sftpRemove(sid, paths);
-    result.removed += paths.length - r.errors.length;
-    result.errors.push(...r.errors);
+    let failed = r.errors.map((e) => e.path);
+    let ok = paths.length - r.errors.length;
+    if (failed.length && canSudo(sid)) {
+      try {
+        await ssh.sudoRemove(sid, failed);
+        ok += failed.length;
+        failed = [];
+      } catch (_) {}
+    }
+    result.removed += ok;
+    if (failed.length) result.errors.push(...r.errors.filter((e) => failed.includes(e.path)));
   }
   return result;
 }

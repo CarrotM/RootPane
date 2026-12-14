@@ -168,6 +168,12 @@ export default function App() {
     };
   };
 
+  const openChooserTab = (paneId: 'left' | 'right') => {
+    const base = makeTab(info?.special?.home || 'C:/');
+    const tab: TabState = { ...base, id: 'tab_' + uid(), uri: '', label: 'Подключение', kind: 'chooser', loading: false, error: null, entries: [], selected: [], cursor: 0, history: [], hIdx: 0 };
+    setPanes((prev) => (prev ? { ...prev, [paneId]: { ...prev[paneId], tabs: [...prev[paneId].tabs, tab], activeId: tab.id } } : prev));
+  };
+
   const updateTab = (paneId: 'left' | 'right', tabId: string, patch: Partial<TabState> | ((t: TabState) => Partial<TabState>)) => {
     setPanes((prev) => {
       if (!prev) return prev;
@@ -1445,7 +1451,13 @@ export default function App() {
     onActivate: () => setActivePane(id),
     onSelectTab: (tid: string) => setPanes((p) => (p ? { ...p, [id]: { ...p[id], activeId: tid } } : p)),
     onCloseTab: (tid: string) => closeTab(id, tid),
-    onNewTab: () => navigate(id, tabOf(id)?.uri || info.special.home, { newTab: true }),
+    onNewTab: () => openChooserTab(id),
+    onChooserPick: (pick: any) => {
+      const t = tabOf(id);
+      if (t) closeTab(id, t.id);
+      if (pick.connection) openSftp(pick.connection, id);
+      else if (pick.bookmark) openBookmark(pick.bookmark);
+    },
     onNavigate: (u: string) => navigate(id, u),
     onRefresh: () => refreshTab(id),
     onCursor: (i: number, mods?: { shift: boolean; ctrl: boolean }) => setCursor(id, i, mods),

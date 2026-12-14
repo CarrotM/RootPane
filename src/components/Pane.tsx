@@ -40,7 +40,8 @@ export function Pane({
   onMoveTabToOther,
   onDropTab,
   onReconnectTab,
-  onCloseAllTabs
+  onCloseAllTabs,
+  onChooserPick
 }: {
   pane: PaneState;
   active: boolean;
@@ -73,6 +74,7 @@ export function Pane({
   onDropTab: (from: 'left' | 'right', tabId: string) => void;
   onReconnectTab?: (t: TabState) => void;
   onCloseAllTabs?: () => void;
+  onChooserPick?: (pick: any) => void;
 }) {
   const tab = pane.tabs.find((t) => t.id === pane.activeId) || pane.tabs[0];
   const [editingPath, setEditingPath] = useState(false);
@@ -382,6 +384,30 @@ export function Pane({
           {settings.ui.showHidden && <span>скрытые вкл.</span>}
           {isSftp && tab.homePath && <span>home: {tab.homePath}</span>}
         </div>
+        {tab.kind === 'chooser' && (
+          <div className="chooser-overlay">
+            <div className="section-title">Новая вкладка</div>
+            <div className="field-hint">Избранное</div>
+            <div className="chooser-grid">
+              {(settings.bookmarks || []).filter((b) => b.kind === 'sftp' || b.kind === 'local' || b.kind === 'group').map((b) => (
+                <button className="btn sm" key={b.id} onClick={() => onChooserPick?.({ bookmark: b })}>
+                  <span>{(b as any).emoji || '⭐'}</span><span className="grow" style={{ textAlign: 'left' }}>{b.name}</span>
+                  <span className="sub">{b.kind === 'group' ? 'обе панели' : b.kind === 'sftp' ? 'SFTP' : 'локально'}</span>
+                </button>
+              ))}
+              {!(settings.bookmarks || []).length && <div className="field-hint">Закладок пока нет</div>}
+            </div>
+            <div className="field-hint" style={{ marginTop: 12 }}>Подключения</div>
+            <div className="chooser-grid">
+              {settings.connections.map((c) => (
+                <button className="btn sm" key={c.id} onClick={() => onChooserPick?.({ connection: c })}>
+                  <Icon name="server" size={12} /><span className="grow" style={{ textAlign: 'left' }}>{c.name || c.host}</span>
+                  <span className="sub">{c.user}@{c.host}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       {pathMenu && (
         <div className="ctxmenu" style={{ left: Math.min(pathMenu.x, window.innerWidth - 240), top: Math.min(pathMenu.y, window.innerHeight - 120) }} onMouseDown={(e) => e.stopPropagation()}>

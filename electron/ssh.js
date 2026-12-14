@@ -512,18 +512,20 @@ function sudoExec(sessionId, command, cwd, password) {
 function sudoWriteFile(sessionId, remotePath, buffer, password) {
   const s = getSession(sessionId);
   const pass = password || s.sudoPassword || '';
-  const cmd = `printf '%s\\n' ${shellQuote(pass)} | sudo -S -p '' tee -- ${shellQuote(remotePath)} > /dev/null`;
+  const tmp = `/tmp/.rootpane-write-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   return new Promise((resolve, reject) => {
-    s.client.exec(cmd, { pty: false }, (err, stream) => {
-      if (err) return reject(err);
-      let errOut = '';
-      stream.stderr.on('data', (d) => { errOut += d.toString('utf8'); });
-      stream.on('close', (code) => {
-        const filtered = errOut.replace(/^\[sudo\].*$/gm, '').trim();
-        if (code) return reject(new Error(filtered || 'sudo: код ' + code));
+    s.sftp.writeFile(tmp, buffer, async (upErr) => {
+      if (upErr) return reject(upErr);
+      try {
+        // пароль подаётся только в sudo, содержимое читается tee из временного файла
+        const r = await sudoExec(sessionId, `tee -- ${shellQuote(remotePath)} < ${shellQuote(tmp)} > /dev/null`, null, pass);
+        if (r.code) throw new Error(r.stderr || 'sudo tee: код ' + r.code);
+        try { await new Promise((res) => s.sftp.unlink(tmp, () => res(null))); } catch (_) {}
         resolve({ bytes: buffer.length });
-      });
-      stream.end(buffer);
+      } catch (e) {
+        try { s.sftp.unlink(tmp, () => {}); } catch (_) {}
+        reject(e);
+      }
     });
   });
 }
