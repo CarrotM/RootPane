@@ -109,8 +109,10 @@ export default function App() {
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const terminalsRef = useRef<TerminalSession[]>([]);
+  const activeTermRef = useRef<string | null>(null);
   const activePaneRef = useRef(activePane);
   terminalsRef.current = terminals;
+  activeTermRef.current = activeTerm;
   activePaneRef.current = activePane;
 
   const toast = useCallback((type: Toast['type'], text: string, title?: string) => {
@@ -609,13 +611,13 @@ export default function App() {
       return;
     }
     setTermOpen(true);
-    const id = activeTerm || terminalsRef.current[0].id;
+    const id = activeTermRef.current || terminalsRef.current.find((t) => t.alive)?.id || terminalsRef.current[0].id;
     setActiveTerm(id);
     setTimeout(() => {
-      const dock = document.querySelector('.dock');
-      const ta = dock ? (dock.querySelector('.xterm-helper-textarea') as HTMLElement | null) : null;
+      const pane = document.querySelector('.dock-term-pane.active') || document.querySelector('.dock');
+      const ta = pane ? (pane.querySelector('.xterm-helper-textarea') as HTMLElement | null) : null;
       ta?.focus();
-    }, 120);
+    }, 80);
   };
 
   const focusFileManager = () => {

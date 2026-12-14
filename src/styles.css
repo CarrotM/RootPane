@@ -1066,3 +1066,6 @@ mark.hl { background: rgba(245, 199, 107, 0.35); color: inherit; border-radius: 
 .emoji-btn.active { border-color:var(--accent); background:var(--accent-soft); }
 .emoji-input { width:150px; }
 .side-group-head .grp-emoji { font-size: 13px; line-height: 1; flex: 0 0 auto; margin: 0 1px; }
+.tpl-pop { max-height: 330px; }
+.tpl-pop .tpl-item { padding-top: 3px; padding-bottom: 3px; }
+.tpl-pop .tpl-foot { padding: 5px 8px; }

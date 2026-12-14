@@ -41,12 +41,12 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
   useEffect(() => {
     if (open) {
       setQ(''); setSel(0);
-      const width = 520;
+      const width = 360;
       const a = anchorRef.current;
       if (a) {
-        const left = Math.max(8, Math.min(window.innerWidth - width - 8, a.x - 30));
-        if (a.y < 390) setPos({ left, top: Math.min(window.innerHeight - 200, a.y + 12) });
-        else setPos({ left, bottom: Math.max(8, window.innerHeight - a.y + 8) });
+        const left = Math.max(8, Math.min(window.innerWidth - width - 8, a.x - 18));
+        if (a.y < 360) setPos({ left, top: Math.min(window.innerHeight - 320, a.y + 10) });
+        else setPos({ left, bottom: Math.max(8, window.innerHeight - a.y + 10) });
       } else {
         const r = btnRef.current?.getBoundingClientRect();
         if (r) {
@@ -85,7 +85,7 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
       {open && (
         <div
           className="tpl-pop"
-          style={pos ? { position: 'fixed', left: pos.left, ...(pos.top != null ? { top: pos.top } : { bottom: pos.bottom }), right: 'auto', zIndex: 320, width: 520 } : { position: 'fixed', left: 16, bottom: 60 }}
+          style={pos ? { position: 'fixed', left: pos.left, top: pos.top != null ? pos.top : 'auto', bottom: pos.top != null ? 'auto' : pos.bottom, right: 'auto', zIndex: 320, width: 360, maxWidth: 'calc(100vw - 16px)' } : { position: 'fixed', left: 16, bottom: 60 }}
           onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="tpl-search">
@@ -105,7 +105,7 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
             />
             <kbd className="key">Esc</kbd>
           </div>
-          <div className="tpl-list">
+          <div className="tpl-list" style={{ maxHeight: 220 }}>
             {filtered.length === 0 && <div className="tpl-empty">Ничего не найдено</div>}
             {filtered.map((t, i) => (
               <div
@@ -118,7 +118,7 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
                 <span className={'tpl-mode ' + (t.autoSend !== false ? 'auto' : 'insert')} title={t.autoSend !== false ? 'Автоотправка' : 'Только вставка'}>
                   <Icon name={t.autoSend !== false ? 'play' : 'edit'} size={11} />
                 </span>
-                <span className="tpl-name">{t.name || t.command.slice(0, 40)}</span>
+                <span className="tpl-name">{(t as any).emoji ? (t as any).emoji + ' ' : ''}{t.name || t.command.slice(0, 40)}</span>
                 <span className="tpl-cmd">{t.command.replace(/\{\{path\}\}/g, cwd || '…')}</span>
                 {t.scope === 'global' ? <span className="badge" style={{ fontSize: 9 }}>общий</span> : <span className="badge accent" style={{ fontSize: 9 }}>профиль</span>}
               </div>

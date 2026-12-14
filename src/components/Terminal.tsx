@@ -220,7 +220,8 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       // F1 opens the quick-command palette with search
       if (ev.key === 'F1') {
         swallow();
-        const r = hostRef.current?.getBoundingClientRect();
+        const scr = hostRef.current?.querySelector('.xterm-screen') as HTMLElement | null;
+        const r = (scr || hostRef.current)?.getBoundingClientRect();
         const t = termRef.current;
         if (r && t && t.cols && t.rows) {
           const cw = r.width / t.cols;
