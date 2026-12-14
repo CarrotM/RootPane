@@ -705,7 +705,8 @@ async function complete(sessionId, cwd, prefix, home) {
   const dirPart = cut >= 0 ? raw.slice(0, cut + 1) : '';
   const base = cut >= 0 ? raw.slice(cut + 1) : raw;
   const sh = shellSessions.get(sessionId);
-  if (sh && !sh.homeDir && !home) {
+  const needHome = !home && (String(cwd || '~') === '~' || String(cwd || '').startsWith('~/'));
+  if (sh && !sh.homeDir && needHome) {
     const hr = await execOnShell(sessionId, 'printf %s "$HOME"');
     if (hr && hr.code === 0 && hr.stdout.trim()) sh.homeDir = hr.stdout.trim();
   }

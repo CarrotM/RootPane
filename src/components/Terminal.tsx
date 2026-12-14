@@ -76,11 +76,13 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
 
   const refreshDirs = (path: string) => {
     if (path === '~' && !homePath) return;
-    const real = path === '~' ? (homePath || '~') : path;
+    const real = path === '~' ? (homePath || path) : path;
     api.ssh
-      .exec({ sessionId, command: `ls -1p -- ${shq(real)} 2>/dev/null | head -n 400`, cwd: null })
-      .then((r: any) => {
-        setDirs(String(r.stdout || '').split('\n').map((s: string) => s.trim()).filter(Boolean));
+      .complete({ sessionId, connection, cwd: real, prefix: '' })
+      .then((items: any[]) => {
+        const ds = (items || []).map((it: any) => it.name + (it.isDir ? '/' : ''));
+        dirsRef.current = ds;
+        setDirs(ds);
       })
       .catch(() => {});
   };
