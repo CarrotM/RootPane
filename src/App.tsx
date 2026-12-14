@@ -1459,6 +1459,7 @@ export default function App() {
     onCloseOtherTabs: (tid: string) => closeOtherTabs(id, tid),
     onMoveTabToOther: (tid: string) => moveTabToOther(id, tid),
     onDropTab: (from: 'left' | 'right', tid: string) => moveTabToPane(from, tid, id),
+    onCloseAllTabs: () => setPanes((prev) => (prev ? { ...prev, [id]: { ...prev[id], tabs: [], activeId: '' } } : prev)),
     onReconnectTab: async (t: TabState) => { const c = settings.connections.find((x) => x.id === t.connId); if (!c) return; const path = parseUri(t.uri).path; const sid = await ensureSession(c.id); navigate(activePaneRef.current, `sftp://${sid}${path}`, { newTab: true }); }
   });
 
@@ -1552,13 +1553,41 @@ export default function App() {
           <div className="panes" style={{ position: 'relative' }}>
             {(!single || activePane === 'left') && (
               <div style={{ flex: single ? '1 1 0' : `${ratio} 1 0`, minWidth: 260, display: 'flex' }} className={activePane === 'left' ? 'pane-active' : ''}>
-                <Pane {...(paneProps('left') as any)} />
+                {panes.left.tabs.length ? <Pane {...(paneProps('left') as any)} /> : (
+                  <div className="empty-pane">
+                    <div className="section-title">Выберите, что открыть</div>
+                    <div className="empty-pane-cols">
+                      <div>
+                        <div className="field-hint">Диски</div>
+                        {drives.filter((d) => !d.unc).map((d) => <button className="btn sm" key={d.path} onClick={() => navigate('left', d.path, { newTab: true })}><Icon name="drive" size={12} />{d.label || d.path}</button>)}
+                      </div>
+                      <div>
+                        <div className="field-hint">Подключения</div>
+                        {settings.connections.map((c) => <button className="btn sm" key={c.id} onClick={() => openSftp(c, 'left')}><Icon name="server" size={12} />{c.name || c.host}</button>)}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
             {!single && <div className="splitter" onPointerDown={startSplitDrag} title="Потяните для изменения размера" />}
             {(!single || activePane === 'right') && (
               <div style={{ flex: single ? '1 1 0' : `${1 - ratio} 1 0`, minWidth: 260, display: 'flex' }} className={activePane === 'right' ? 'pane-active' : ''}>
-                <Pane {...(paneProps('right') as any)} />
+                {panes.right.tabs.length ? <Pane {...(paneProps('right') as any)} /> : (
+                  <div className="empty-pane">
+                    <div className="section-title">Выберите, что открыть</div>
+                    <div className="empty-pane-cols">
+                      <div>
+                        <div className="field-hint">Диски</div>
+                        {drives.filter((d) => !d.unc).map((d) => <button className="btn sm" key={d.path} onClick={() => navigate('right', d.path, { newTab: true })}><Icon name="drive" size={12} />{d.label || d.path}</button>)}
+                      </div>
+                      <div>
+                        <div className="field-hint">Подключения</div>
+                        {settings.connections.map((c) => <button className="btn sm" key={c.id} onClick={() => openSftp(c, 'right')}><Icon name="server" size={12} />{c.name || c.host}</button>)}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
             {single && (

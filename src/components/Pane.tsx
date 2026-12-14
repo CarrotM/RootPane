@@ -39,7 +39,8 @@ export function Pane({
   onCloseOtherTabs,
   onMoveTabToOther,
   onDropTab,
-  onReconnectTab
+  onReconnectTab,
+  onCloseAllTabs
 }: {
   pane: PaneState;
   active: boolean;
@@ -71,6 +72,7 @@ export function Pane({
   onMoveTabToOther: (id: string) => void;
   onDropTab: (from: 'left' | 'right', tabId: string) => void;
   onReconnectTab?: (t: TabState) => void;
+  onCloseAllTabs?: () => void;
 }) {
   const tab = pane.tabs.find((t) => t.id === pane.activeId) || pane.tabs[0];
   const [editingPath, setEditingPath] = useState(false);
@@ -419,6 +421,9 @@ export function Pane({
           </div>
           <div className="ctx-item" onClick={() => { onCloseTab(menuTab.id); setTabMenu(null); }}>
             <Icon name="x" size={13} />Закрыть вкладку
+          </div>
+          <div className="ctx-item" onClick={() => { onCloseAllTabs?.(); setTabMenu(null); }}>
+            <Icon name="x" size={13} />Закрыть все вкладки
           </div>
         </div>
       )}
