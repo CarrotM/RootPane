@@ -115,4 +115,4 @@ function appendKnownHost(host, port, keyType, base64key) {
   return f;
 }
 
-module.exports = { parseConfig, resolveAlias, listKeys, sshDir, expandHome, appendKnownHost, ensureKnownHosts };
+module.exports = { parseConfig, resolveAlias, findByHost, listKeys, sshDir, expandHome, appendKnownHost, ensureKnownHosts };

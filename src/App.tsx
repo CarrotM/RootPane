@@ -78,6 +78,7 @@ export default function App() {
   const sessionPolicyRef = useRef<string>('');
   const [rememberConflict, setRememberConflict] = useState(false);
   const [focusFlash, setFocusFlash] = useState('');
+  const [filesHidden, setFilesHidden] = useState(false);
   const [externalAsk, setExternalAsk] = useState<{ uri: string; temp: string; name: string } | null>(null);
   const focusFlashTimer = useRef<any>(null);
   const collapsedSectionsRef = useRef<string[]>([]);
@@ -519,6 +520,7 @@ export default function App() {
   };
 
   const deleteGroup = async (id: string, scope: 'bm' | 'conn' = 'conn') => {
+    if (!window.confirm('Удалить группу? Элементы останутся, но без группы.')) return;
     if (scope === 'bm') {
       const all = settingsRef.current.bookmarkGroups || [];
       const doomed = new Set<string>([id]);
@@ -1213,7 +1215,7 @@ export default function App() {
       if (e.key === 'Insert' || e.key === ' ') { e.preventDefault(); toggleSelect(paneId); return; }
       if (e.key === 'Escape') {
         if (tab.filter) { updateTab(paneId, tab.id, { filter: '' }); return; }
-        if (tab.selected.length) { updateTab(paneId, tab.id, { selected: [] }); return; }
+        if (tab.selected.length) { updateTab(paneId, tab.id, { selected: [], anchor: tab.cursor }); return; }
         return;
       }
       if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goHistory(paneId, -1); return; }
@@ -1456,7 +1458,8 @@ export default function App() {
     onDuplicateTab: (tid: string) => duplicateTab(id, tid),
     onCloseOtherTabs: (tid: string) => closeOtherTabs(id, tid),
     onMoveTabToOther: (tid: string) => moveTabToOther(id, tid),
-    onDropTab: (from: 'left' | 'right', tid: string) => moveTabToPane(from, tid, id)
+    onDropTab: (from: 'left' | 'right', tid: string) => moveTabToPane(from, tid, id),
+    onReconnectTab: async (t: TabState) => { const c = settings.connections.find((x) => x.id === t.connId); if (!c) return; const path = parseUri(t.uri).path; const sid = await ensureSession(c.id); navigate(activePaneRef.current, `sftp://${sid}${path}`, { newTab: true }); }
   });
 
   return (
@@ -1476,7 +1479,7 @@ export default function App() {
       />
 
       <div className="workspace">
-        {settings.ui.showSidebar && (
+        {settings.ui.showSidebar && !filesHidden && (
           <Sidebar
             settings={sidebarSettings}
             drives={drives}
@@ -1487,7 +1490,7 @@ export default function App() {
             onOpenUri={(u) => openUri(u)}
             onOpenBookmark={openBookmark}
             onEditBookmark={(b) => setDialog({ type: 'bookmark', initial: b })}
-            onRemoveBookmark={async (id) => { await api.bookmark.remove(id); setSettings(await api.settings.get()); }}
+            onRemoveBookmark={async (id) => { if (!window.confirm('Удалить закладку из избранного?')) return; await api.bookmark.remove(id); setSettings(await api.settings.get()); }}
             onAddBookmark={() => setDialog({ type: 'bookmark' })}
             onOpenConnection={(c) => openSftp(c)}
             onOpenTerminal={(c) => openTerminal(c)}
@@ -1516,7 +1519,7 @@ export default function App() {
           />
         )}
 
-        <div className="main-col">
+        <div className={'main-col' + (filesHidden ? ' files-hidden' : '')}>
           <div className="toolbar">
             <button className="fkey" onClick={() => { const it = selectionOf(activePane)[0]; if (it && !it.isDir) openViewer(it); }} title="Просмотр"><kbd>F3</kbd>Просмотр</button>
             <button className="fkey" onClick={() => { const it = selectionOf(activePane)[0]; if (it) openEditor(it); }} title="Редактор"><kbd>F4</kbd>Правка</button>
@@ -1534,6 +1537,7 @@ export default function App() {
             </button>
             <span className="grow" />
             {selCount > 0 && <span className="badge accent">{selCount} выбрано</span>}
+            <button className={'icon-btn' + (filesHidden ? ' active' : '')} title={filesHidden ? 'Показать проводник' : 'Только терминал (скрыть проводник)'} onClick={() => { setFilesHidden((v) => !v); if (!filesHidden && !termOpen) setTermOpen(true); }}><Icon name="terminal" size={15} /></button>
             <button className={'icon-btn' + (single ? ' active' : '')} title={single ? 'Показать вторую панель (Ctrl+Shift+L)' : 'Одна панель на всю ширину (Ctrl+Shift+L)'} onClick={() => patchSettings({ ui: { layout: single ? 'dual' : 'single' } })}>
               <Icon name={single ? 'layout-dual' : 'layout-single'} size={15} />
             </button>
@@ -1565,7 +1569,7 @@ export default function App() {
           </div>
 
           {(terminals.length > 0 || termOpen) && (
-            <div style={{ display: termOpen ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
+            <div style={{ display: termOpen ? 'flex' : 'none', flexDirection: 'column', minHeight: 0, flex: filesHidden ? '1 1 auto' : undefined }}>
             <TerminalDock
               sessions={terminals}
               activeId={activeTerm}
@@ -1592,6 +1596,8 @@ export default function App() {
               quickOpen={!!(settings.ui as any).quickPanelOpen}
               onToggleQuick={() => patchSettings({ ui: { quickPanelOpen: !(settings.ui as any).quickPanelOpen } })}
               onCollapse={() => setTermOpen(false)}
+              onDuplicate={(sess) => { if (sess.kind === 'local') void openLocalTerminal(sess.cwd); else if (sess.connection) void openTerminal(sess.connection, sess.cwd); }}
+              onReconnect={(sess) => { closeTerminal(sess.id); if (sess.kind === 'local') void openLocalTerminal(sess.cwd); else if (sess.connection) void openTerminal(sess.connection, sess.cwd); }}
             />
             </div>
           )}
@@ -1828,6 +1834,7 @@ export default function App() {
               {updateEvent?.status === 'downloading' || updateEvent?.status === 'installing' ? <div className="spinner" /> : <Icon name="download" size={12} />}
               Установить
             </button>
+            <button className="btn sm" onClick={() => { api.app.openExternal('https://github.com/CarrotM/RootPane/releases/tag/v' + String(updateInfo.version).replace(/^v/, '')); }}>Что изменилось?</button>
             <button className="btn sm" onClick={() => setUpdateInfo(null)}>Позже</button>
           </div>
         </div>

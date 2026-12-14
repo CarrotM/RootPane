@@ -189,16 +189,7 @@ export function SettingsDialog({
               </>
             );
           })()}
-          <div className="flex" style={{ marginTop: 6 }}>
-            <button className="btn sm" onClick={async () => {
-              setUpdMsg('Проверяю…');
-              try {
-                const r: any = await api.updater.check();
-                setUpdMsg(r?.available ? `Доступна версия ${r.version}` : 'Установлена последняя версия' + (r?.latest ? ' (' + r.latest + ')' : ''));
-              } catch (e) { setUpdMsg('Ошибка: ' + errText(e)); }
-            }}><Icon name="refresh" size={12} />Проверить сейчас</button>
-            {updMsg && <span className="hint">{updMsg}</span>}
-          </div>
+
           <div className="grid2" style={{ marginTop: 12 }}>
             <Field label="Проверка ключа сервера">
               <select className="input" value={settings.knownHostsPolicy} onChange={(e) => patch({ knownHostsPolicy: e.target.value })}>
@@ -378,7 +369,7 @@ function GlobalTemplates({ settings, onPatch, scope }: { settings: Settings; onP
             <span className={'tpl-mode ' + (t.autoSend !== false ? 'auto' : 'insert')}><Icon name={t.autoSend !== false ? 'play' : 'edit'} size={10} /></span>
             <span className="grow"><b style={{ fontWeight: 550 }}>{t.name}</b>{t.hotkey && <span className="badge" style={{ marginLeft: 6 }}>{formatSpec(t.hotkey)}</span>}<span className="sub" style={{ marginLeft: 8 }}>{t.command}</span></span>
             <button className="icon-btn sm" title="Изменить" onClick={() => setDraft({ id: t.id, name: t.name, command: t.command, autoSend: t.autoSend !== false, hotkey: t.hotkey || '', group: t.group || '' })}><Icon name="edit" size={12} /></button>
-            <button className="icon-btn sm danger" title="Удалить" onClick={async () => { await api.template.remove(t.id, scope); const st = await api.settings.get(); onPatch(scope === 'local' ? { localTemplates: st.localTemplates } : (!!scope && typeof scope === 'object' ? { connections: st.connections } : { templates: st.templates })); }}><Icon name="trash" size={12} /></button>
+            <button className="icon-btn sm danger" title="Удалить" onClick={async () => { if (!window.confirm('Удалить шаблон?')) return; await api.template.remove(t.id, scope); const st = await api.settings.get(); onPatch(scope === 'local' ? { localTemplates: st.localTemplates } : (!!scope && typeof scope === 'object' ? { connections: st.connections } : { templates: st.templates })); }}><Icon name="trash" size={12} /></button>
           </div>
         ))}
       </div>

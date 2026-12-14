@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { Connection, Settings } from '../types';
 import { SshTerminal } from './Terminal';
@@ -43,7 +43,9 @@ export function TerminalDock({
   onQuickResize,
   quickOpen = false,
   onToggleQuick,
-  onCollapse
+  onCollapse,
+  onDuplicate,
+  onReconnect
 }: {
   sessions: TerminalSession[];
   activeId: string | null;
@@ -70,7 +72,11 @@ export function TerminalDock({
   quickOpen?: boolean;
   onToggleQuick?: () => void;
   onCollapse: () => void;
+  onDuplicate?: (s: TerminalSession) => void;
+  onReconnect?: (s: TerminalSession) => void;
 }) {
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  useEffect(() => { if (!tabMenu) return; const close = () => setTabMenu(null); const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setTabMenu(null); }; window.addEventListener('mousedown', close); window.addEventListener('keydown', key); return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', key); }; }, [tabMenu]);
   const dragRef = React.useRef<{ startY: number; startH: number } | null>(null);
   const [pick, setPick] = React.useState(false);
   const [termMenu, setTermMenu] = React.useState<{ x: number; y: number; id: string } | null>(null);
@@ -113,13 +119,24 @@ export function TerminalDock({
       <div className="dock-head">
         <div className="dock-tabs">
           {sessions.map((s) => (
-            <div key={s.id} className={'dock-tab' + (s.id === activeId ? ' active' : '')} onClick={() => onActivate(s.id)} onAuxClick={(e) => { if (e.button === 1) onClose(s.id); }}>
+            <div key={s.id} className={'dock-tab' + (s.id === activeId ? ' active' : '')} onClick={() => onActivate(s.id)} onAuxClick={(e) => { if (e.button === 1) onClose(s.id); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setTabMenu({ x: e.clientX, y: e.clientY, id: s.id }); }}>
               <span className={'dot' + (s.alive ? '' : ' dead')} />
               <span className="tl" style={{ color: s.connection?.color || undefined }}>{s.title}</span>
               <span className="x" onClick={(e) => { e.stopPropagation(); onClose(s.id); }}><Icon name="x" size={11} /></span>
             </div>
           ))}
         </div>
+        {tabMenu && (() => {
+          const s = sessions.find((x) => x.id === tabMenu.id);
+          if (!s) return null;
+          return (
+            <div className="ctx-menu" style={{ left: Math.min(tabMenu.x, window.innerWidth - 220), top: Math.min(tabMenu.y, window.innerHeight - 120) }} onMouseDown={(e) => e.stopPropagation()}>
+              <div className="ctx-item" onClick={() => { onDuplicate?.(s); setTabMenu(null); }}><Icon name="copy" size={13} />Дублировать</div>
+              <div className="ctx-item" onClick={() => { navigator.clipboard.writeText(s.cwd || s.title).catch(() => {}); setTabMenu(null); }}><Icon name="copy" size={13} />Копировать путь</div>
+              <div className="ctx-item" onClick={() => { onClose(s.id); setTabMenu(null); }}><Icon name="x" size={13} />Закрыть</div>
+            </div>
+          );
+        })()}
         <div style={{ position: 'relative' }}>
           <button className="icon-btn sm" title="Новый терминал" onClick={() => setPick(!pick)}><Icon name="plus" size={13} /></button>
           {pick && (
@@ -220,7 +237,7 @@ export function TerminalDock({
                 groupColors={groupColors}
                 quickWidth={quickWidth}
                 onQuickResize={onQuickResize}
-                onClose={() => onClose(s.id)}
+                onClose={() => onClose(s.id)} onReconnect={() => onReconnect?.(s)}
               />
             )}
           </div>

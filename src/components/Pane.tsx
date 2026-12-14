@@ -38,7 +38,8 @@ export function Pane({
   onDuplicateTab,
   onCloseOtherTabs,
   onMoveTabToOther,
-  onDropTab
+  onDropTab,
+  onReconnectTab
 }: {
   pane: PaneState;
   active: boolean;
@@ -69,6 +70,7 @@ export function Pane({
   onCloseOtherTabs: (id: string) => void;
   onMoveTabToOther: (id: string) => void;
   onDropTab: (from: 'left' | 'right', tabId: string) => void;
+  onReconnectTab?: (t: TabState) => void;
 }) {
   const tab = pane.tabs.find((t) => t.id === pane.activeId) || pane.tabs[0];
   const [editingPath, setEditingPath] = useState(false);
@@ -81,6 +83,7 @@ export function Pane({
   const [cmdHist, setCmdHist] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [pathMenu, setPathMenu] = useState<{ x: number; y: number } | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const cmdRef = useRef<HTMLInputElement>(null);
   const outRef = useRef<HTMLDivElement>(null);
@@ -94,6 +97,14 @@ export function Pane({
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey); };
   }, [tabMenu]);
+  useEffect(() => {
+    if (!pathMenu) return;
+    const close = () => setPathMenu(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPathMenu(null); };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey); };
+  }, [pathMenu]);
   const menuTab = tabMenu ? pane.tabs.find((t) => t.id === tabMenu.id) : null;
   useEffect(() => {
     let alive = true;
@@ -225,7 +236,10 @@ export function Pane({
           <button className="tab-new" title="Новая вкладка (Ctrl+T)" onClick={onNewTab}><Icon name="plus" size={14} /></button>
         </div>
 
-        <div className="pathbar">
+        <div className="pathbar" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setPathMenu({ x: e.clientX, y: e.clientY }); }}>
+          {tab.error && onReconnectTab && (
+            <button className="btn sm danger" style={{ marginRight: 6 }} onClick={() => onReconnectTab(tab)}><Icon name="refresh" size={12} />Переподключиться</button>
+          )}
           {editingPath ? (
             <input
               className="path-input"
@@ -369,6 +383,16 @@ export function Pane({
           {isSftp && tab.homePath && <span>home: {tab.homePath}</span>}
         </div>
       </div>
+      {pathMenu && (
+        <div className="ctx-menu" style={{ left: Math.min(pathMenu.x, window.innerWidth - 240), top: Math.min(pathMenu.y, window.innerHeight - 120) }} onMouseDown={(e) => e.stopPropagation()}>
+          <div className="ctx-item" onClick={() => { onBookmark(); setPathMenu(null); }}>
+            <Icon name="star" size={13} />Добавить в избранное
+          </div>
+          <div className="ctx-item" onClick={() => { navigator.clipboard.writeText(tab.uri).catch(() => {}); setPathMenu(null); }}>
+            <Icon name="copy" size={13} />Копировать путь
+          </div>
+        </div>
+      )}
       {tabMenu && menuTab && (
         <div
           className="ctxmenu"

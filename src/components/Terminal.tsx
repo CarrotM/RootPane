@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { Icon } from '../lib/icons';
 import { api } from '../api';
@@ -31,9 +32,10 @@ type Props = {
   quickWidth?: number;
   onQuickResize?: (w: number) => void;
   onClose: () => void;
+  onReconnect?: () => void;
 };
 
-export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onCwd, onEditTemplate, groupColors = {}, quickWidth, onQuickResize, onClose }: Props) {
+export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onCwd, onEditTemplate, groupColors = {}, quickWidth, onQuickResize, onClose, onReconnect }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -73,8 +75,9 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
   };
 
   const refreshDirs = (path: string) => {
+    const real = path === '~' ? (homePath || '~') : path;
     api.ssh
-      .exec({ sessionId, command: `ls -1p -- ${shq(path)} 2>/dev/null | head -n 400`, cwd: null })
+      .exec({ sessionId, command: `ls -1p -- ${shq(real)} 2>/dev/null | head -n 400`, cwd: null })
       .then((r: any) => {
         setDirs(String(r.stdout || '').split('\n').map((s: string) => s.trim()).filter(Boolean));
       })
@@ -96,14 +99,20 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       fontFamily,
       lineHeight: 1.28,
       letterSpacing: 0,
-      scrollback: 8000,
+      scrollback: 5000,
       convertEol: false,
+      smoothScrollDuration: 0,
       theme: theme === 'dark' ? DARK : LIGHT
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     try { term.loadAddon(new WebLinksAddon((_e, uri) => api.app.openExternal(uri))); } catch (_) {}
     term.open(hostRef.current);
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => { try { webgl.dispose(); } catch (_) {} });
+      term.loadAddon(webgl);
+    } catch (_) {}
     fit.fit();
     term.focus();
     termRef.current = term;
@@ -132,6 +141,9 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
         return false;
       }
 
+      const altScreen = term.buffer.active.type === 'alternate';
+      // в nano/mc/vim не вмешиваемся в клавиатуру
+      if (altScreen) return true;
       // Tab is path completion, never focus navigation and never a suggestion picker
       if (ev.key === 'Tab') {
         if (ev.shiftKey) return true; // Shift+Tab keeps switching panes
@@ -206,18 +218,22 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       const empty = token.length === 0;
       if (empty && !/\s$/.test(line)) return false;
       try {
-        let items: any[] = [];
-        try {
-          items = await api.ssh.complete({ sessionId, connection, cwd: cwdRef.current, prefix: token });
-        } catch (_) { items = []; }
-        if (!items.length && dirsRef.current.length) {
-          // fallback: the directory listing already fetched with `ls -1p`
-          const cut = Math.max(token.lastIndexOf('/'));
-          const prefixDir = cut >= 0 ? token.slice(0, cut + 1) : '';
-          const base = (cut >= 0 ? token.slice(cut + 1) : token).toLowerCase();
-          items = dirsRef.current
-            .filter((d) => d.toLowerCase().startsWith(base))
-            .map((d) => ({ name: d.replace(/\/$/, ''), path: prefixDir + d, isDir: d.endsWith('/') }));
+        const cut0 = token.lastIndexOf('/');
+        const dirPart0 = cut0 >= 0 ? token.slice(0, cut0 + 1) : '';
+        const base0 = (cut0 >= 0 ? token.slice(cut0 + 1) : token).toLowerCase();
+        // локальный кэш текущего каталога — без сетевого запроса
+        let items: any[] = cut0 < 0 ? dirsRef.current
+          .filter((d) => d.toLowerCase().startsWith(base0))
+          .map((d) => ({ name: d.replace(/\/$/, ''), path: d, isDir: d.endsWith('/') })) : [];
+        if (!items.length) {
+          try {
+            items = await api.ssh.complete({ sessionId, connection, cwd: cwdRef.current, prefix: token });
+          } catch (_) { items = []; }
+          if (!items.length && dirsRef.current.length && cut0 < 0) {
+            items = dirsRef.current
+              .filter((d) => d.toLowerCase().startsWith(base0))
+              .map((d) => ({ name: d.replace(/\/$/, ''), path: d, isDir: d.endsWith('/') }));
+          }
         }
         if (!items.length) return false;
         if (empty) {
@@ -294,13 +310,20 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       else if (data.startsWith('\x1b')) { return; }
       else if (!/[\x00-\x1f]/.test(data)) lineRef.current = line + data;
       if (sugTimer.current) clearTimeout(sugTimer.current);
-      if (lineRef.current.length >= 1 && lineRef.current.length <= 200) {
-        const line = lineRef.current;
-        sugTimer.current = setTimeout(() => {
-          if (lineRef.current !== line) return;
-          const items = suggest(line, { history, templates: templatesRef.current, dirs: dirsRef.current });
-          setSugg(items); selRef.current = 0; setSel(0);
-        }, 35);
+      if (!term.buffer.active || term.buffer.active.type !== 'alternate') {
+        if (lineRef.current.length >= 1 && lineRef.current.length <= 200) {
+          const line = lineRef.current;
+          if (sugTimer.current) clearTimeout(sugTimer.current);
+          sugTimer.current = setTimeout(() => {
+            if (lineRef.current !== line) return;
+            const items = suggest(line, { history, templates: templatesRef.current, dirs: dirsRef.current });
+            setSugg((prev) => {
+              if (prev.length === items.length && prev.every((x, i) => x.text === items[i].text && x.type === items[i].type)) return prev;
+              return items;
+            });
+            if (items.length) { selRef.current = 0; setSel(0); } else closeSug();
+          }, 60);
+        } else closeSug();
       }
     });
 
@@ -316,7 +339,10 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
     window.addEventListener('rp-term-action', onAction as any);
 
     const offData = api.events.termData((p: any) => {
-      if (p.id === sessionId) term.write(p.data);
+      if (p.id === sessionId) {
+        term.write(p.data);
+        if (term.buffer.active && term.buffer.active.type === 'alternate' && sugRef.current.length) { setSugg([]); }
+      }
     });
     const offClosed = api.events.termClosed((p: any) => {
       if (p.id === sessionId) {
@@ -397,7 +423,13 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
         </button>
       </div>
       <div className="term-main">
-        <div className="term-xterm" ref={hostRef} onClick={() => termRef.current?.focus()} />
+        {!connected && (
+        <div className="term-reconnect">
+          <span>Соединение потеряно</span>
+          <button className="btn sm primary" onClick={() => onReconnect?.()}>Переподключиться</button>
+        </div>
+      )}
+      <div className="term-xterm" ref={hostRef} onClick={() => termRef.current?.focus()} />
         <QuickCommands
           templates={templates}
           open={!!quickOpen}

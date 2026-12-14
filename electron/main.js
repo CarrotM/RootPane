@@ -500,7 +500,7 @@ app.whenReady().then(() => {
   handle('fs:copyLocalTo', async ({ uris, destDir, policy, opId }) => {
     return fsops.copy(uris, destDir, { policy, opId, onProgress: (p) => send('op:progress', { opId, ...p }) });
   });
-  handle('fs:cancel', (opId) => fsops.cancelOp(opId));
+  handle('fs:cancel', (opId) => { fsops.cancelOp(opId); try { ssh.cancelTransfer(opId); } catch (_) {} return true; });
 
   /* ---------------- archives ---------------- */
   handle('arc:create', async ({ destUri, uris, format, password, level, opId }) => {

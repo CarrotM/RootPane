@@ -10,6 +10,21 @@ const textcodec = require('./textcodec');
 
 const sftpSessions = new Map();
 const completeCache = new Map();
+const dirListCache = new Map();
+const transferTokens = new Map();
+function newTransfer(opId) {
+  if (!opId) return null;
+  const t = { cancelled: false, streams: [] };
+  transferTokens.set(opId, t);
+  return t;
+}
+function cancelTransfer(opId) {
+  const t = transferTokens.get(opId);
+  if (!t) return false;
+  t.cancelled = true;
+  for (const st of t.streams) { try { st.destroy(); } catch (_) {} }
+  return true;
+}
 const shellSessions = new Map();
 let seq = 0;
 
@@ -349,6 +364,7 @@ async function upload(sessionId, localPaths, remoteDir, opts = {}) {
   let files = 0;
   const errors = [];
   const put = async (lp, rp) => {
+    if (opts.token && opts.token.cancelled) throw new Error('CANCELLED');
     const st = await fsp.lstat(lp);
     if (st.isDirectory()) {
       try { await pMkdir(s.sftp, rp); } catch (_) {}
@@ -365,9 +381,10 @@ async function upload(sessionId, localPaths, remoteDir, opts = {}) {
     }
   };
   for (const it of items) {
-    try { await put(it.lp, it.rp); } catch (e) { errors.push({ path: it.lp, error: e.message }); }
+    try { await put(it.lp, it.rp); } catch (e) { if (e.message === 'CANCELLED') break; errors.push({ path: it.lp, error: e.message }); }
+    if (opts.token && opts.token.cancelled) break;
   }
-  return { errors, files, totalBytes };
+  return { errors, files, totalBytes, cancelled: !!(opts.token && opts.token.cancelled) };
 }
 
 async function download(sessionId, remotePaths, localDir, opts = {}) {
@@ -380,6 +397,7 @@ async function download(sessionId, remotePaths, localDir, opts = {}) {
   let files = 0;
   const errors = [];
   const get = async (rp, lp) => {
+    if (opts.token && opts.token.cancelled) throw new Error('CANCELLED');
     const st = await pStat(s.sftp, rp);
     if (isDirMode(st.mode)) {
       await fsp.mkdir(lp, { recursive: true });
@@ -396,9 +414,10 @@ async function download(sessionId, remotePaths, localDir, opts = {}) {
     }
   };
   for (const it of items) {
-    try { await get(it.rp, it.lp); } catch (e) { errors.push({ path: it.rp, error: e.message }); }
+    try { await get(it.rp, it.lp); } catch (e) { if (e.message === 'CANCELLED') break; errors.push({ path: it.rp, error: e.message }); }
+    if (opts.token && opts.token.cancelled) break;
   }
-  return { errors, files, totalBytes };
+  return { errors, files, totalBytes, cancelled: !!(opts.token && opts.token.cancelled) };
 }
 
 /** Execute a command in the remote shell, returns {stdout, stderr, code} */
@@ -418,7 +437,7 @@ function sftpExec(sessionId, command, cwd) {
 }
 
 /** Copy remote paths to another remote dir (same or different session) */
-async function remoteCopy(srcSessionId, remotePaths, destDir, destSessionId, onProgress, destName) {
+async function remoteCopy(srcSessionId, remotePaths, destDir, destSessionId, onProgress, destName, token) {
   const src = getSession(srcSessionId);
   const dst = getSession(destSessionId || srcSessionId);
   const rdir = await sftpResolve(destSessionId || srcSessionId, destDir);
@@ -428,6 +447,7 @@ async function remoteCopy(srcSessionId, remotePaths, destDir, destSessionId, onP
   let files = 0;
   const errors = [];
   const copyOne = async (from, to) => {
+    if (token && token.cancelled) throw new Error('CANCELLED');
     const st = await pStat(src.sftp, from);
     if (isDirMode(st.mode)) {
       try { await pMkdir(dst.sftp, to); } catch (_) {}
@@ -437,8 +457,10 @@ async function remoteCopy(srcSessionId, remotePaths, destDir, destSessionId, onP
     await new Promise((resolve, reject) => {
       const rs = src.sftp.createReadStream(from);
       const ws = dst.sftp.createWriteStream(to);
+      if (token) { token.streams.push(rs, ws); }
       let sent = 0;
       rs.on('data', (c) => {
+        if (token && token.cancelled) { try { rs.destroy(); ws.destroy(); } catch (_) {} return; }
         sent += c.length;
         if (onProgress) onProgress({ name: path.posix.basename(from), bytes: base + sent, totalBytes, files, filesTotal: remotePaths.length });
       });
@@ -452,16 +474,18 @@ async function remoteCopy(srcSessionId, remotePaths, destDir, destSessionId, onP
   };
   for (const rp of remotePaths) {
     const full = await sftpResolve(srcSessionId, rp);
+    if (token && token.cancelled) break;
     try {
       const name = (destName && remotePaths.length === 1) ? String(destName) : path.posix.basename(full);
       const to = rdir.replace(/\/$/, '') + '/' + name;
       if (to === full) continue;
       await copyOne(full, to);
     } catch (e) {
+      if (e.message === 'CANCELLED') break;
       errors.push({ path: rp, error: e.message });
     }
   }
-  return { files, errors, totalBytes };
+  return { files, errors, totalBytes, cancelled: !!(token && token.cancelled) };
 }
 
 /** Execute a command with sudo (password is kept in memory for the session) */
@@ -646,8 +670,10 @@ async function complete(sessionId, cwd, prefix, home) {
   if (baseCwd === '~') baseCwd = homeDir;
   else if (baseCwd.startsWith('~/')) baseCwd = homeDir + baseCwd.slice(1);
   const dir = dirPart.startsWith('/') ? dirPart : `${baseCwd.replace(/\/?$/, '/')}${dirPart}`;
-  let items = [];
-  try {
+  const dkey = sessionId + '|' + dir;
+  const dc = dirListCache.get(dkey);
+  let items = dc && Date.now() - dc.at < 2000 ? dc.items : null;
+  if (!items) try {
     items = await sftpList(sessionId, dir);
   } catch (_) {
     // на части серверов SFTP-листинг недоступен — пробуем обычный ls через exec
@@ -660,6 +686,11 @@ async function complete(sessionId, cwd, prefix, home) {
       }
     } catch (_) {}
   }
+  if (items && !dc || (items && Date.now() - (dc ? dc.at : 0) >= 2000)) {
+    if (dirListCache.size > 40) dirListCache.clear();
+    dirListCache.set(dkey, { at: Date.now(), items });
+  }
+  items = items || [];
   const low = base.toLowerCase();
   const out = [];
   for (const it of items) {
@@ -677,7 +708,7 @@ module.exports = {
   connect, resolveConnection, sftpConnect, sftpClose, sftpList, sudoList, sftpResolve, sftpStatPath, sftpReadText,
   sftpReadBinary,  sftpWriteText, sftpMkdir, sftpRemove, sftpRename, upload, download, putFile, remoteCopy, sftpExec, shellOpen, shellWrite,
   sudoExec, sudoWriteFile, sudoRemove, sudoMkdir, sudoRename, sudoRead, sudoReadBuffer,
-  chmodPath, chownPath, complete,
+  chmodPath, chownPath, complete, newTransfer, cancelTransfer,
   shellResize, shellClose, closeAll, shellSessions, sftpSessions, maybeAutoSudo,
   getShellSession: (id) => shellSessions.get(id), getSftpSession: (id) => sftpSessions.get(id)
 };

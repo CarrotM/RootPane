@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { Icon } from '../lib/icons';
 import { api } from '../api';
@@ -87,11 +88,13 @@ export function LocalTerminal({
       fontFamily,
       lineHeight: 1.28,
       scrollback: 5000,
+      smoothScrollDuration: 0,
       theme: theme === 'dark' ? (DARK as any) : undefined
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(hostRef.current);
+    try { term.loadAddon(new WebglAddon()); } catch (_) {}
     fit.fit();
     term.focus();
     termRef.current = term;

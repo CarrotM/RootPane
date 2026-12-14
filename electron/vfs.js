@@ -454,6 +454,7 @@ async function transfer({ uris, destUri, mode = 'copy', policy = 'ask', opId, de
   for (const u of uris) groups[parse(u).kind].push(u);
 
   const result = { copied: 0, moved: 0, errors: [], needsDecision: false, conflicts: [] };
+  const cancelToken = opId ? require('./ssh').newTransfer(opId) : null;
 
   // local -> local
   if (groups.local.length) {
@@ -465,7 +466,7 @@ async function transfer({ uris, destUri, mode = 'copy', policy = 'ask', opId, de
       result.copied += r.copied || 0;
       result.moved += r.moved || 0;
     } else if (dd.kind === 'sftp') {
-      const r = await ssh.upload(dd.sessionId, groups.local, dd.path, { onProgress });
+      const r = await ssh.upload(dd.sessionId, groups.local, dd.path, { onProgress, token: cancelToken });
       result.copied += r.files;
       if (mode === 'move' && !r.errors.length) await fsops.remove(groups.local, { trash: false });
       result.errors.push(...r.errors);
@@ -480,7 +481,7 @@ async function transfer({ uris, destUri, mode = 'copy', policy = 'ask', opId, de
       bySession.get(d.sessionId).push(d.path);
     }
     for (const [sid, paths] of bySession) {
-      const r = await ssh.download(sid, paths, dd.path, { onProgress });
+      const r = await ssh.download(sid, paths, dd.path, { onProgress, token: cancelToken });
       result.copied += r.files;
       result.errors.push(...r.errors);
       if (mode === 'move' && !r.errors.length) await ssh.sftpRemove(sid, paths);
@@ -495,7 +496,7 @@ async function transfer({ uris, destUri, mode = 'copy', policy = 'ask', opId, de
       bySession.get(d.sessionId).push(d.path);
     }
     for (const [sid, paths] of bySession) {
-      const r = await ssh.remoteCopy(sid, paths, dd.path, dd.sessionId, onProgress, destName);
+      const r = await ssh.remoteCopy(sid, paths, dd.path, dd.sessionId, onProgress, destName, cancelToken);
       result.copied += r.files;
       result.errors.push(...r.errors);
       if (mode === 'move' && !r.errors.length) await ssh.sftpRemove(sid, paths);
