@@ -637,6 +637,7 @@ app.whenReady().then(() => {
   /* ---------------- remote extras ---------------- */
   handle('ssh:complete', async (opts) => {
     const { sessionId, connection, cwd, prefix } = opts || {};
+    if (ssh.shellSessions.get(sessionId)) return ssh.complete(sessionId, cwd, prefix);
     let ses = ssh.sftpSessions.get(sessionId);
     if (!ses && connection) ses = [...ssh.sftpSessions.values()].find((x) => x.conn && x.conn.id === connection.id);
     if (!ses) {

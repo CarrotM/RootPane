@@ -75,6 +75,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
   };
 
   const refreshDirs = (path: string) => {
+    if (path === '~' && !homePath) return;
     const real = path === '~' ? (homePath || '~') : path;
     api.ssh
       .exec({ sessionId, command: `ls -1p -- ${shq(real)} 2>/dev/null | head -n 400`, cwd: null })
@@ -87,6 +88,18 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
   useEffect(() => { setCwd(homePath || '~'); cwdRef.current = homePath || '~'; }, [homePath]);
   useEffect(() => { onCwd?.(cwd); }, [cwd]);
   useEffect(() => { cwdRef.current = cwd; if (cwd) refreshDirs(cwd); }, [cwd]);
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(() => {
+      api.ssh.complete({ sessionId, connection, cwd: '~', prefix: '' }).then((items: any[]) => {
+        if (!alive || !Array.isArray(items) || !items.length) return;
+        const ds = items.map((it) => it.name + (it.isDir ? '/' : ''));
+        dirsRef.current = ds;
+        setDirs(ds);
+      }).catch(() => {});
+    }, 200);
+    return () => { alive = false; clearTimeout(t); };
+  }, [sessionId]);
   useEffect(() => { dirsRef.current = dirs; }, [dirs]);
 
   useEffect(() => {

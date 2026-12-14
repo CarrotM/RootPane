@@ -806,17 +806,21 @@ export default function App() {
     return view.slice(s, e + 1).filter((x) => !x.synthetic).map((x) => x.uri);
   };
 
-  const setCursor = (paneId: 'left' | 'right', i: number, mods?: { shift?: boolean; ctrl?: boolean }) => {
+  const setCursor = (paneId: 'left' | 'right', i: number, mods?: { shift?: boolean; ctrl?: boolean; keepSelection?: boolean }) => {
     const tab = tabOf(paneId);
     if (!tab) return;
     const view = viewOf(paneId);
     const idx = Math.max(0, Math.min(view.length - 1, i));
     const entry = view[idx];
     if (!entry) return;
-    if (entry.synthetic) { updateTab(paneId, tab.id, { cursor: idx, anchor: idx, selected: [] }); return; }
+    if (entry.synthetic) { updateTab(paneId, tab.id, { cursor: idx, ...(mods?.keepSelection ? {} : { anchor: idx, selected: [] }) }); return; }
     const anchor = tab.anchor ?? tab.cursor ?? idx;
     if (mods?.shift) {
       updateTab(paneId, tab.id, { cursor: idx, selected: rangeUris(view, anchor, idx) });
+      return;
+    }
+    if (mods?.keepSelection && !mods.shift && !mods.ctrl) {
+      updateTab(paneId, tab.id, { cursor: idx });
       return;
     }
     if (mods?.ctrl) {
@@ -833,7 +837,7 @@ export default function App() {
     const tab = tabOf(paneNow);
     if (!tab) return;
     const view = viewOf(paneNow);
-    setCursor(paneNow, tab.cursor + delta, { shift: extend });
+    setCursor(paneNow, tab.cursor + delta, { shift: extend, keepSelection: !extend });
     if (delta === 0) return;
     // keep cursor visible handled by FileList
     void view;
@@ -1104,7 +1108,7 @@ export default function App() {
     setPanes((prev) => {
       if (!prev) return prev;
       const pane = prev[paneId];
-      if (pane.tabs.length === 1) return prev;
+      if (pane.tabs.length === 1) return { ...prev, [paneId]: { ...pane, tabs: [], activeId: '' } };
       const idx = pane.tabs.findIndex((t) => t.id === tabId);
       const tabs = pane.tabs.filter((t) => t.id !== tabId);
       const active = pane.activeId === tabId ? tabs[Math.max(0, idx - 1)].id : pane.activeId;
@@ -1210,8 +1214,8 @@ export default function App() {
       if (e.key === 'ArrowUp') { e.preventDefault(); moveCursor(-1, e.shiftKey); return; }
       if (e.key === 'PageDown') { e.preventDefault(); moveCursor(18, e.shiftKey); return; }
       if (e.key === 'PageUp') { e.preventDefault(); moveCursor(-18, e.shiftKey); return; }
-      if (e.key === 'Home') { e.preventDefault(); setCursor(paneId, 0, { shift: e.shiftKey }); return; }
-      if (e.key === 'End') { e.preventDefault(); setCursor(paneId, view.length - 1, { shift: e.shiftKey }); return; }
+      if (e.key === 'Home') { e.preventDefault(); setCursor(paneId, 0, { shift: e.shiftKey, keepSelection: !e.shiftKey }); return; }
+      if (e.key === 'End') { e.preventDefault(); setCursor(paneId, view.length - 1, { shift: e.shiftKey, keepSelection: !e.shiftKey }); return; }
       if (e.key === 'Insert' || e.key === ' ') { e.preventDefault(); toggleSelect(paneId); return; }
       if (e.key === 'Escape') {
         if (tab.filter) { updateTab(paneId, tab.id, { filter: '' }); return; }

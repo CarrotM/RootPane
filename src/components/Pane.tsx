@@ -230,9 +230,7 @@ export function Pane({
             >
               <span className="tab-kind"><Icon name={t.kind === 'sftp' ? 'server' : t.kind === 'arc' ? 'archive' : 'folder'} size={12} /></span>
               <span className="tab-label" style={{ color: (() => { const c = settings.connections.find((x) => x.id === t.connId); const g = c?.groupId ? settings.connectionGroups.find((x) => x.id === c.groupId) : null; return c?.color || g?.color || undefined; })() }}>{tabLabel(t)}</span>
-              {pane.tabs.length > 1 && (
-                <span className="tab-close" onClick={(e) => { e.stopPropagation(); onCloseTab(t.id); }}><Icon name="x" size={11} /></span>
-              )}
+              <span className="tab-close" onClick={(e) => { e.stopPropagation(); onCloseTab(t.id); }}><Icon name="x" size={11} /></span>
             </div>
           ))}
           <button className="tab-new" title="Новая вкладка (Ctrl+T)" onClick={onNewTab}><Icon name="plus" size={14} /></button>
@@ -386,11 +384,11 @@ export function Pane({
         </div>
       </div>
       {pathMenu && (
-        <div className="ctx-menu" style={{ left: Math.min(pathMenu.x, window.innerWidth - 240), top: Math.min(pathMenu.y, window.innerHeight - 120) }} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="ctxmenu" style={{ left: Math.min(pathMenu.x, window.innerWidth - 240), top: Math.min(pathMenu.y, window.innerHeight - 120) }} onMouseDown={(e) => e.stopPropagation()}>
           <div className="ctx-item" onClick={() => { onBookmark(); setPathMenu(null); }}>
             <Icon name="star" size={13} />Добавить в избранное
           </div>
-          <div className="ctx-item" onClick={() => { navigator.clipboard.writeText(tab.uri).catch(() => {}); setPathMenu(null); }}>
+          <div className="ctx-item" onClick={() => { navigator.clipboard.writeText(tab.kind === 'sftp' ? parseUri(tab.uri).path : tab.uri).catch(() => {}); setPathMenu(null); }}>
             <Icon name="copy" size={13} />Копировать путь
           </div>
         </div>
@@ -409,7 +407,7 @@ export function Pane({
             <Icon name="move" size={13} />Переместить на другую панель
           </div>
           <div className="ctx-sep" />
-          <div className="ctx-item" onClick={() => { navigator.clipboard.writeText(menuTab.uri).catch(() => {}); setTabMenu(null); }}>
+          <div className="ctx-item" onClick={() => { navigator.clipboard.writeText(menuTab.kind === 'sftp' ? parseUri(menuTab.uri).path : menuTab.uri).catch(() => {}); setTabMenu(null); }}>
             <Icon name="copy" size={13} />Копировать путь
           </div>
           <div className="ctx-item" onClick={() => { onNewTab(); setTabMenu(null); }}>

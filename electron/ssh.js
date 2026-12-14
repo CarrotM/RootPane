@@ -611,6 +611,7 @@ async function shellOpen(connInput) {
   const close = () => {
     if (outTimer) { clearTimeout(outTimer); flushOut(); }
     shellSessions.delete(id);
+    try { sftpSessions.delete('shell:' + id); } catch (_) {}
     if (ses.onClose) ses.onClose();
   };
   client.on('close', close);
@@ -657,6 +658,44 @@ async function chownPath(sessionId, paths, owner, opts = {}) {
 }
 
 /** bash-like completion over SFTP */
+async function ensureHelperSftp(sessionId) {
+  const sh = shellSessions.get(sessionId);
+  if (!sh || !sh.client) return null;
+  const key = 'shell:' + sessionId;
+  const existing = sftpSessions.get(key);
+  if (existing) return existing;
+  if (sh.helperPromise) return sh.helperPromise;
+  sh.helperPromise = new Promise((resolve) => {
+    try {
+      sh.client.sftp(async (err, sftp) => {
+        if (err || !sftp) { resolve(null); return; }
+        let home = '/';
+        try { home = await new Promise((res) => sftp.realpath('.', (e, p) => res(e ? '/' : p))); } catch (_) {}
+        const ses = { id: key, sftp, conn: sh.conn, home, client: sh.client, helper: true };
+        sftpSessions.set(key, ses);
+        resolve(ses);
+      });
+    } catch (_) { resolve(null); }
+  });
+  return sh.helperPromise;
+}
+
+function execOnShell(sessionId, command) {
+  const sh = shellSessions.get(sessionId);
+  if (!sh || !sh.client) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      sh.client.exec(command, { pty: false }, (err, stream) => {
+        if (err) return resolve({ stdout: '', stderr: err.message, code: 1 });
+        let out = '', errOut = '';
+        stream.on('data', (d) => { out += d.toString('utf8'); });
+        stream.stderr.on('data', (d) => { errOut += d.toString('utf8'); });
+        stream.on('close', (code) => resolve({ stdout: out, stderr: errOut, code: code == null ? 0 : code }));
+      });
+    } catch (e) { resolve({ stdout: '', stderr: String(e && e.message || e), code: 1 }); }
+  });
+}
+
 async function complete(sessionId, cwd, prefix, home) {
   const raw = String(prefix || '');
   const cacheKey = sessionId + '|' + String(cwd || '') + '|' + raw;
@@ -665,28 +704,42 @@ async function complete(sessionId, cwd, prefix, home) {
   const cut = Math.max(raw.lastIndexOf('/'));
   const dirPart = cut >= 0 ? raw.slice(0, cut + 1) : '';
   const base = cut >= 0 ? raw.slice(cut + 1) : raw;
-  const homeDir = home || '/';
+  const sh = shellSessions.get(sessionId);
+  if (sh && !sh.homeDir && !home) {
+    const hr = await execOnShell(sessionId, 'printf %s "$HOME"');
+    if (hr && hr.code === 0 && hr.stdout.trim()) sh.homeDir = hr.stdout.trim();
+  }
+  let useId = sessionId;
+  let helper = null;
+  if (!sh && !sftpSessions.get(useId)) {
+    helper = await ensureHelperSftp(sessionId);
+    if (helper) useId = helper.id;
+  }
+  const homeDir = home || (sh && sh.homeDir) || (helper && helper.home) || (sftpSessions.get(useId) && sftpSessions.get(useId).home) || '/';
   let baseCwd = String(cwd || '~');
   if (baseCwd === '~') baseCwd = homeDir;
   else if (baseCwd.startsWith('~/')) baseCwd = homeDir + baseCwd.slice(1);
   const dir = dirPart.startsWith('/') ? dirPart : `${baseCwd.replace(/\/?$/, '/')}${dirPart}`;
   const dkey = sessionId + '|' + dir;
   const dc = dirListCache.get(dkey);
-  let items = dc && Date.now() - dc.at < 2000 ? dc.items : null;
-  if (!items) try {
-    items = await sftpList(sessionId, dir);
-  } catch (_) {
-    // на части серверов SFTP-листинг недоступен — пробуем обычный ls через exec
-    try {
-      const r = await sftpExec(sessionId, `LC_ALL=C ls -1ap -- ${shellQuote(dir)}`, null);
-      if (!r.code) {
-        items = String(r.stdout || '').split(String.fromCharCode(10)).filter(Boolean)
-          .filter((n) => n !== './' && n !== '../')
-          .map((n) => ({ name: n.replace(/\/$/, ''), isDir: n.endsWith('/') }));
-      }
-    } catch (_) {}
+  let items = dc && Date.now() - dc.at < 2500 ? dc.items : null;
+  if (!items) {
+    // для интерактивной SSH-сессии листинг через exec на том же соединении — один RTT вместо SFTP-канала
+    if (sh) {
+      try {
+        const r = await execOnShell(sessionId, `LC_ALL=C ls -1ap -- ${shellQuote(dir)}`);
+        if (r && !r.code) {
+          items = String(r.stdout || '').split(String.fromCharCode(10)).filter(Boolean)
+            .filter((n) => n !== './' && n !== '../')
+            .map((n) => ({ name: n.replace(/\/$/, ''), isDir: n.endsWith('/') }));
+        }
+      } catch (_) {}
+    }
+    if (!items) {
+      try { items = await sftpList(useId, dir); } catch (_) { items = null; }
+    }
   }
-  if (items && !dc || (items && Date.now() - (dc ? dc.at : 0) >= 2000)) {
+  if (items) {
     if (dirListCache.size > 40) dirListCache.clear();
     dirListCache.set(dkey, { at: Date.now(), items });
   }
@@ -708,7 +761,7 @@ module.exports = {
   connect, resolveConnection, sftpConnect, sftpClose, sftpList, sudoList, sftpResolve, sftpStatPath, sftpReadText,
   sftpReadBinary,  sftpWriteText, sftpMkdir, sftpRemove, sftpRename, upload, download, putFile, remoteCopy, sftpExec, shellOpen, shellWrite,
   sudoExec, sudoWriteFile, sudoRemove, sudoMkdir, sudoRename, sudoRead, sudoReadBuffer,
-  chmodPath, chownPath, complete, newTransfer, cancelTransfer,
+  chmodPath, chownPath, complete, newTransfer, cancelTransfer, ensureHelperSftp, execOnShell,
   shellResize, shellClose, closeAll, shellSessions, sftpSessions, maybeAutoSudo,
   getShellSession: (id) => shellSessions.get(id), getSftpSession: (id) => sftpSessions.get(id)
 };

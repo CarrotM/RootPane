@@ -130,7 +130,7 @@ export function TerminalDock({
           const s = sessions.find((x) => x.id === tabMenu.id);
           if (!s) return null;
           return (
-            <div className="ctx-menu" style={{ left: Math.min(tabMenu.x, window.innerWidth - 220), top: Math.min(tabMenu.y, window.innerHeight - 120) }} onMouseDown={(e) => e.stopPropagation()}>
+            <div className="ctxmenu" style={{ left: Math.min(tabMenu.x, window.innerWidth - 220), top: Math.min(tabMenu.y, window.innerHeight - 120) }} onMouseDown={(e) => e.stopPropagation()}>
               <div className="ctx-item" onClick={() => { onDuplicate?.(s); setTabMenu(null); }}><Icon name="copy" size={13} />Дублировать</div>
               <div className="ctx-item" onClick={() => { navigator.clipboard.writeText(s.cwd || s.title).catch(() => {}); setTabMenu(null); }}><Icon name="copy" size={13} />Копировать путь</div>
               <div className="ctx-item" onClick={() => { onClose(s.id); setTabMenu(null); }}><Icon name="x" size={13} />Закрыть</div>
