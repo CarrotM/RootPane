@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Modal, Field, HotkeyInput } from './ui';
+import { Modal, Field, HotkeyInput, EmojiPicker } from './ui';
 import { Icon } from '../lib/icons';
 import { api, errText } from '../api';
 import { Bookmark, Connection, Template } from '../types';
@@ -25,6 +25,7 @@ export function BookmarkDialog({
   const [asGroup, setAsGroup] = useState(initial?.kind === 'group');
   const [groupId, setGroupId] = useState(initial?.groupId || '');
   const [color, setColor] = useState(initial?.color || '');
+  const [emoji, setEmoji] = useState((initial as any)?.emoji || '');
   const BM_COLORS = ['', '#5b9dff', '#4ee0a8', '#f5c76b', '#ff7b7b', '#c9a2ff', '#66e3d0', '#ff9ac0'];
   return (
     <Modal
@@ -42,6 +43,7 @@ export function BookmarkDialog({
             path: initial ? initial.path : (asGroup ? '' : current.path),
             groupId: groupId || '',
             color: color || '',
+            emoji: emoji || '',
             panes: initial ? (initial.panes || null) : (asGroup && other ? [
               { kind: current.kind, uri: current.uri, connId: current.connId, path: current.path },
               { kind: other.kind, uri: other.uri, connId: other.connId, path: other.path }
@@ -76,6 +78,7 @@ export function BookmarkDialog({
           </div>
         </div>
       )}
+      <Field label="Эмодзи"><EmojiPicker value={emoji} onChange={setEmoji} /></Field>
       <Field label="Цвет закладки" hint="если не задан — используется цвет группы">
         <div className="flex" style={{ flexWrap: 'wrap' }}>
           {BM_COLORS.map((c) => (
@@ -272,9 +275,9 @@ function groupPath(groups: { id: string; name: string; parentId?: string }[], id
 const GROUP_COLORS = ['', '#5b9dff', '#4ee0a8', '#f5c76b', '#ff7b7b', '#c9a2ff', '#66e3d0', '#ff9ac0'];
 
 export function GroupDialog({ onSave, onClose, initial, scope = 'conn', parentId = '', groups = [] }: {
-  onSave: (name: string, color?: string, parentId?: string) => void;
+  onSave: (name: string, color?: string, parentId?: string, emoji?: string) => void;
   onClose: () => void;
-  initial?: { id?: string; name?: string; color?: string; parentId?: string };
+  initial?: { id?: string; name?: string; color?: string; parentId?: string; emoji?: string };
   scope?: 'bm' | 'conn';
   parentId?: string;
   groups?: { id: string; name: string; parentId?: string }[];
@@ -282,7 +285,8 @@ export function GroupDialog({ onSave, onClose, initial, scope = 'conn', parentId
   const [name, setName] = useState(initial?.name || '');
   const [color, setColor] = useState(initial?.color || '');
   const [parent, setParent] = useState(initial?.parentId || parentId || '');
-  const save = () => { if (name.trim()) onSave(name.trim(), color, scope === 'bm' ? parent : undefined); };
+  const [emoji, setEmoji] = useState((initial as any)?.emoji || '');
+  const save = () => { if (name.trim()) onSave(name.trim(), color, scope === 'bm' ? parent : undefined, emoji); };
   // нельзя выбрать саму группу или её потомка родителем
   const descendants = new Set<string>([initial?.id || '']);
   if (initial?.id) {
@@ -317,6 +321,7 @@ export function GroupDialog({ onSave, onClose, initial, scope = 'conn', parentId
           </select>
         </Field>
       )}
+      <Field label="Эмодзи группы"><EmojiPicker value={emoji} onChange={setEmoji} /></Field>
       <Field label="Цвет группы" hint="наследуется закладками и подключениями без своего цвета">
         <div className="flex" style={{ flexWrap: 'wrap' }}>
           {GROUP_COLORS.map((c) => (
@@ -353,6 +358,7 @@ export function TemplateEditDialog({
   const [group, setGroup] = useState(template.group || '');
   const [hotkey, setHotkey] = useState(template.hotkey || '');
   const [autoSend, setAutoSend] = useState(template.autoSend !== false);
+  const [emoji, setEmoji] = useState(template.emoji || '');
   return (
     <Modal
       title="Редактировать команду"
@@ -360,12 +366,13 @@ export function TemplateEditDialog({
       onClose={onClose}
       footer={<>
         <button className="btn" onClick={onClose}>Отмена</button>
-        <button className="btn primary" disabled={!command.trim()} onClick={() => onSave({ ...template, name: name.trim() || command.slice(0, 30), command: command.trim(), group: group.trim(), hotkey, autoSend })}>
+        <button className="btn primary" disabled={!command.trim()} onClick={() => onSave({ ...template, name: name.trim() || command.slice(0, 30), command: command.trim(), group: group.trim(), hotkey, autoSend, emoji })}>
           <Icon name="save" size={14} />Сохранить
         </button>
       </>}
     >
       <Field label="Название"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Эмодзи"><EmojiPicker value={emoji} onChange={setEmoji} /></Field>
       <Field label="Команда"><input className="input mono" value={command} onChange={(e) => setCommand(e.target.value)} /></Field>
       <div className="grid2">
         <Field label="Группа" hint="можно выбрать существующую или ввести новую">

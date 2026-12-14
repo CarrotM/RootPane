@@ -816,7 +816,10 @@ export default function App() {
     if (entry.synthetic) { updateTab(paneId, tab.id, { cursor: idx, ...(mods?.keepSelection ? {} : { anchor: idx, selected: [] }) }); return; }
     const anchor = tab.anchor ?? tab.cursor ?? idx;
     if (mods?.shift) {
-      updateTab(paneId, tab.id, { cursor: idx, selected: rangeUris(view, anchor, idx) });
+      // MC-логика: Shift добавляет только файл под фокусом, не пересчитывая диапазон
+      const sel = new Set(tab.selected);
+      sel.add(entry.uri);
+      updateTab(paneId, tab.id, { cursor: idx, anchor: idx, selected: [...sel] });
       return;
     }
     if (mods?.keepSelection && !mods.shift && !mods.ctrl) {
@@ -1727,10 +1730,10 @@ export default function App() {
           parentId={dialog.parentId}
           groups={dialog.scope === 'bm' ? (settings.bookmarkGroups || []) : []}
           onClose={() => setDialog(null)}
-          onSave={async (name, color, parentId) => {
+          onSave={async (name, color, parentId, emoji) => {
             const isBm = (dialog.scope || 'conn') === 'bm';
             const list: any[] = isBm ? (settings.bookmarkGroups || []) : (settings.connectionGroups || []);
-            const item = { ...(dialog.initial || {}), name, color, parentId: isBm ? (parentId || '') : undefined };
+            const item = { ...(dialog.initial || {}), name, color, emoji, parentId: isBm ? (parentId || '') : undefined };
             if (dialog.initial?.id) {
               const next = list.map((g) => (g.id === dialog.initial!.id ? { ...g, ...item } : g));
               await patchSettings(isBm ? { bookmarkGroups: next } : { connectionGroups: next });

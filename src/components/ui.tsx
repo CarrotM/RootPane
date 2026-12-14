@@ -193,3 +193,19 @@ export function HotkeyInput({ value, onChange, placeholder = 'хоткей' }: {
     />
   );
 }
+
+/* ---------------- emoji picker ---------------- */
+const EMOJI_SET = ['⭐','📁','🗂️','🌐','🖥️','🔑','🔒','🚀','⚙️','🔥','💡','📌','📝','📦','🐘','🐳','🧪','🛠️','🗄️','📊','📈','🧭','🏠','☁️','🌍','🎯','✅','❗','🟢','🔵','🟣','🟠','🧩','📡','🔔','🎨','🧰','💻','🖧','🗃️'];
+export function EmojiPicker({ value, onChange }: { value?: string; onChange: (v: string) => void }) {
+  return (
+    <div className="emoji-picker">
+      <div className="emoji-grid">
+        <button className={'emoji-btn' + (!value ? ' active' : '')} title="без эмодзи" onClick={() => onChange('')}>∅</button>
+        {EMOJI_SET.map((e) => (
+          <button key={e} className={'emoji-btn' + (value === e ? ' active' : '')} onClick={() => onChange(e)}>{e}</button>
+        ))}
+      </div>
+      <input className="input emoji-input" value={value || ''} maxLength={8} placeholder="Свой эмодзи" onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}

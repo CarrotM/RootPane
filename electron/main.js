@@ -649,6 +649,7 @@ app.whenReady().then(() => {
     if (!ses) return [];
     return ssh.complete(ses.id, cwd, prefix, ses.home);
   });
+  handle('ssh:home', (id) => ssh.getHome(id));
   handle('ssh:chmod', (opts) => ssh.chmodPath(opts.sessionId, opts.paths, opts.mode, opts));
   handle('ssh:chown', (opts) => ssh.chownPath(opts.sessionId, opts.paths, opts.owner, opts));
 

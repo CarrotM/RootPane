@@ -696,6 +696,18 @@ function execOnShell(sessionId, command) {
   });
 }
 
+async function getHome(sessionId) {
+  const sh = shellSessions.get(sessionId);
+  if (sh && sh.homeDir) return sh.homeDir;
+  if (sh) {
+    const hr = await execOnShell(sessionId, 'printf %s "$HOME"');
+    if (hr && hr.code === 0 && hr.stdout.trim()) { sh.homeDir = hr.stdout.trim(); return sh.homeDir; }
+  }
+  const ses = sftpSessions.get(sessionId);
+  if (ses && ses.home) return ses.home;
+  return '/';
+}
+
 async function complete(sessionId, cwd, prefix, home) {
   const raw = String(prefix || '');
   const cacheKey = sessionId + '|' + String(cwd || '') + '|' + raw;
@@ -762,7 +774,7 @@ module.exports = {
   connect, resolveConnection, sftpConnect, sftpClose, sftpList, sudoList, sftpResolve, sftpStatPath, sftpReadText,
   sftpReadBinary,  sftpWriteText, sftpMkdir, sftpRemove, sftpRename, upload, download, putFile, remoteCopy, sftpExec, shellOpen, shellWrite,
   sudoExec, sudoWriteFile, sudoRemove, sudoMkdir, sudoRename, sudoRead, sudoReadBuffer,
-  chmodPath, chownPath, complete, newTransfer, cancelTransfer, ensureHelperSftp, execOnShell,
+  chmodPath, chownPath, complete, newTransfer, cancelTransfer, ensureHelperSftp, execOnShell, getHome,
   shellResize, shellClose, closeAll, shellSessions, sftpSessions, maybeAutoSudo,
   getShellSession: (id) => shellSessions.get(id), getSftpSession: (id) => sftpSessions.get(id)
 };

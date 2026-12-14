@@ -134,6 +134,7 @@ contextBridge.exposeInMainWorld('api', {
     sudoRename: (o) => call('ssh:sudoRename', o),
     sudoRead: (o) => call('ssh:sudoRead', o),
     complete: (o) => call('ssh:complete', o),
+    home: (id) => call('ssh:home', id),
     chmod: (o) => call('ssh:chmod', o),
     chown: (o) => call('ssh:chown', o)
   },

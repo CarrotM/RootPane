@@ -104,9 +104,9 @@ export function Sidebar({
       const isCollapsed = collapsed.has(g.id);
       return (
         <div
-          className={'side-group' + (isCollapsed ? ' collapsed' : '')}
+          className={'side-group' + (isCollapsed ? ' collapsed' : '') + (depth ? ' depth-' + Math.min(depth, 6) : '')}
           key={'grp-' + g.id}
-          style={{ marginLeft: depth ? depth * 10 : 0 }}
+          style={{ marginLeft: depth ? depth * 14 : 0 }}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('text/rp-group') || e.dataTransfer.types.includes('text/rp-bookmark')) {
               e.preventDefault();
@@ -137,7 +137,7 @@ export function Sidebar({
             title={isCollapsed ? 'Развернуть группу' : 'Свернуть группу'}
           >
             <Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={11} />
-            <span className="grp-dot" style={{ background: g.color || 'var(--muted-2)' }} />
+            {(g as any).emoji ? <span className="grp-emoji">{(g as any).emoji}</span> : <span className="grp-dot" style={{ background: g.color || 'var(--muted-2)' }} />}
             <span style={{ color: g.color || undefined }}>{g.name}</span>
             <span className="cnt">{items.length}</span>
             <button
@@ -236,7 +236,7 @@ export function Sidebar({
               title={b.kind === 'group' ? 'Группа: открывает обе панели' : (b.uri || '')}
             >
               <span className="ico" style={(b.color || groupColor) ? { color: b.color || groupColor } : undefined}><Icon name={b.kind === 'group' ? 'group' : b.kind === 'sftp' ? 'ssh' : 'star'} size={14} /></span>
-              <span className="lbl" style={(b.color || groupColor) ? { color: b.color || groupColor } : undefined}>{b.name}</span>
+              <span className="lbl" style={(b.color || groupColor) ? { color: b.color || groupColor } : undefined}>{(b as any).emoji ? (b as any).emoji + ' ' : ''}{b.name}</span>
               {b.kind === 'group' && <span className="badge">2</span>}
               <span className="side-actions">
                 <button className="icon-btn sm" title="Переименовать" onClick={(e) => { e.stopPropagation(); onEditBookmark(b); }}><Icon name="edit" size={11} /></button>

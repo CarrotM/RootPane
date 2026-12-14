@@ -106,7 +106,7 @@ export function QuickCommands({
                   onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, t }); }}
                 >
                   <Icon name={t.autoSend !== false ? 'play' : 'edit'} size={10} />
-                  <span className="qp-name" style={groupColors[group] ? { color: groupColors[group] } : undefined}>{t.name || t.command}</span>
+                  <span className="qp-name" style={groupColors[group] ? { color: groupColors[group] } : undefined}>{(t as any).emoji ? (t as any).emoji + ' ' : ''}{t.name || t.command}</span>
                   {t.hotkey && <span className="qp-key">{t.hotkey}</span>}
                 </div>
               ))}

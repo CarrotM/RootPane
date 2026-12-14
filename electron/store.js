@@ -66,7 +66,8 @@ function normTemplate(t) {
     command: (t && t.command) || '',
     group: (t && t.group) || '',
     hotkey: (t && t.hotkey) || '',
-    autoSend: !(t && t.autoSend === false)
+    autoSend: !(t && t.autoSend === false),
+    emoji: (t && t.emoji) || ''
   };
 }
 
@@ -367,6 +368,7 @@ class Store {
       path: bm.path || '',
       groupId: bm.groupId || '',
       color: bm.color || '',
+      emoji: bm.emoji || '',
       panes: Array.isArray(bm.panes) ? bm.panes : null,
       createdAt: Date.now()
     };

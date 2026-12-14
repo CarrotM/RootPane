@@ -14,7 +14,7 @@ export type Entry = {
   synthetic?: boolean;
 };
 
-export type Template = { id: string; name: string; command: string; autoSend?: boolean; hotkey?: string; group?: string };
+export type Template = { id: string; name: string; command: string; autoSend?: boolean; hotkey?: string; group?: string; emoji?: string };
 
 export type Bookmark = {
   groupId?: string;
@@ -25,6 +25,7 @@ export type Bookmark = {
   connId?: string;
   path?: string;
   color?: string;
+  emoji?: string;
   panes?: { kind: 'local' | 'sftp'; uri?: string; connId?: string; path?: string }[] | null;
   createdAt?: number;
 };

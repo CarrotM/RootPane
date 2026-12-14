@@ -19,7 +19,7 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
   const inputRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
   const anchorRef = useRef<{ x: number; y: number } | null>(null);
   const closeAndFocus = () => { setOpen(false); onCloseFocus?.(); };
 
@@ -44,7 +44,9 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
       const width = 520;
       const a = anchorRef.current;
       if (a) {
-        setPos({ left: Math.max(8, Math.min(window.innerWidth - width - 8, a.x - 40)), bottom: Math.max(8, window.innerHeight - a.y + 8) });
+        const left = Math.max(8, Math.min(window.innerWidth - width - 8, a.x - 30));
+        if (a.y < 390) setPos({ left, top: Math.min(window.innerHeight - 200, a.y + 12) });
+        else setPos({ left, bottom: Math.max(8, window.innerHeight - a.y + 8) });
       } else {
         const r = btnRef.current?.getBoundingClientRect();
         if (r) {
@@ -83,7 +85,7 @@ export const TemplatesMenu = forwardRef<TemplatesHandle, {
       {open && (
         <div
           className="tpl-pop"
-          style={pos ? { position: 'fixed', left: pos.left, bottom: pos.bottom, top: 'auto', right: 'auto', zIndex: 320, width: 520 } : { position: 'fixed', left: 16, bottom: 60 }}
+          style={pos ? { position: 'fixed', left: pos.left, ...(pos.top != null ? { top: pos.top } : { bottom: pos.bottom }), right: 'auto', zIndex: 320, width: 520 } : { position: 'fixed', left: 16, bottom: 60 }}
           onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="tpl-search">

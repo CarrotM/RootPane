@@ -9,7 +9,7 @@ import { api } from '../api';
 import { applySuggestion, suggest, Suggestion } from '../lib/suggest';
 import { TemplatesMenu, ScopedTemplate, TemplatesHandle } from './TemplatesMenu';
 import { QuickCommands } from './QuickCommands';
-import { resolveRemote } from '../lib/uri';
+import { normalizePosix, resolveRemote } from '../lib/uri';
 import { matchSpec } from '../lib/keys';
 import { Connection } from '../types';
 
@@ -47,6 +47,9 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
   const cwdRef = useRef(homePath || '~');
   const dirsRef = useRef<string[]>([]);
   const sugTimer = useRef<any>(null);
+  const homeRef = useRef(homePath || '');
+  const dirCacheRef = useRef<Map<string, { at: number; names: string[] }>>(new Map());
+  const dirLoadingRef = useRef<Map<string, Promise<string[]>>>(new Map());
 
   const [sugg, setSugg] = useState<Suggestion[]>([]);
   const [sel, setSel] = useState(0);
@@ -74,32 +77,80 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
     } catch (_) {}
   };
 
+  const cacheKey = 'fzssh.dirs.' + connection.id;
+  const saveCache = () => {
+    try {
+      const obj: any = {};
+      let n = 0;
+      for (const [k, v] of dirCacheRef.current) { if (Date.now() - v.at < 15 * 60 * 1000 && n < 80) { obj[k] = v; n++; } }
+      localStorage.setItem(cacheKey, JSON.stringify(obj));
+    } catch (_) {}
+  };
+  const dirAbs = (cwd: string, dirPart: string): string => {
+    if (dirPart.startsWith('/')) return normalizePosix(dirPart);
+    const base = cwd === '~' ? homeRef.current : cwd;
+    if (!base) return '';
+    const joined = (base === '/' ? '' : base.replace(/\/+$/, '')) + '/' + dirPart;
+    return normalizePosix(joined);
+  };
+  const storeDirs = (dir: string, names: string[]) => {
+    dirCacheRef.current.set(dir, { at: Date.now(), names });
+    saveCache();
+  };
   const refreshDirs = (path: string) => {
-    if (path === '~' && !homePath) return;
-    const real = path === '~' ? (homePath || path) : path;
-    api.ssh
-      .complete({ sessionId, connection, cwd: real, prefix: '' })
+    const dir = path === '~' ? homeRef.current : dirAbs(path, '');
+    if (!dir) return;
+    const cached = dirCacheRef.current.get(dir);
+    if (cached) {
+      dirsRef.current = cached.names;
+      setDirs(cached.names);
+      if (Date.now() - cached.at < 45 * 1000) return;
+    }
+    if (dirLoadingRef.current.has(dir)) return;
+    const p = api.ssh
+      .complete({ sessionId, connection, cwd: dir, prefix: '' })
       .then((items: any[]) => {
         const ds = (items || []).map((it: any) => it.name + (it.isDir ? '/' : ''));
-        dirsRef.current = ds;
-        setDirs(ds);
+        storeDirs(dir, ds);
+        const cur = cwdRef.current === '~' ? homeRef.current : dirAbs(cwdRef.current, '');
+        if (cur === dir) { dirsRef.current = ds; setDirs(ds); }
+        return ds;
       })
-      .catch(() => {});
+      .catch(() => [] as string[]);
+    dirLoadingRef.current.set(dir, p);
+    p.finally(() => dirLoadingRef.current.delete(dir));
   };
 
-  useEffect(() => { setCwd(homePath || '~'); cwdRef.current = homePath || '~'; }, [homePath]);
+  useEffect(() => { if (homePath) homeRef.current = homePath; setCwd(homePath || '~'); cwdRef.current = homePath || '~'; }, [homePath]);
   useEffect(() => { onCwd?.(cwd); }, [cwd]);
   useEffect(() => { cwdRef.current = cwd; if (cwd) refreshDirs(cwd); }, [cwd]);
   useEffect(() => {
     let alive = true;
-    const t = setTimeout(() => {
-      api.ssh.complete({ sessionId, connection, cwd: '~', prefix: '' }).then((items: any[]) => {
-        if (!alive || !Array.isArray(items) || !items.length) return;
+    // загружаем сохранённый кэш каталогов
+    try {
+      const raw = JSON.parse(localStorage.getItem(cacheKey) || '{}');
+      for (const k of Object.keys(raw)) if (raw[k] && raw[k].names && Date.now() - raw[k].at < 15 * 60 * 1000) dirCacheRef.current.set(k, raw[k]);
+    } catch (_) {}
+    const t = setTimeout(async () => {
+      try {
+        const h = await api.ssh.home(sessionId);
+        if (!alive) return;
+        if (h && h !== '/') {
+          homeRef.current = h;
+          if (cwdRef.current === '~') { cwdRef.current = h; setCwd(h); }
+        }
+        const dir = homeRef.current || h;
+        if (!dir) return;
+        const cached = dirCacheRef.current.get(dir);
+        if (cached) { dirsRef.current = cached.names; setDirs(cached.names); }
+        const items: any[] = await api.ssh.complete({ sessionId, connection, cwd: dir, prefix: '' });
+        if (!alive || !Array.isArray(items)) return;
         const ds = items.map((it) => it.name + (it.isDir ? '/' : ''));
-        dirsRef.current = ds;
-        setDirs(ds);
-      }).catch(() => {});
-    }, 200);
+        storeDirs(dir, ds);
+        const cur = cwdRef.current === '~' ? homeRef.current : dirAbs(cwdRef.current, '');
+        if (cur === dir) { dirsRef.current = ds; setDirs(ds); }
+      } catch (_) {}
+    }, 120);
     return () => { alive = false; clearTimeout(t); };
   }, [sessionId]);
   useEffect(() => { dirsRef.current = dirs; }, [dirs]);
@@ -236,18 +287,21 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
         const cut0 = token.lastIndexOf('/');
         const dirPart0 = cut0 >= 0 ? token.slice(0, cut0 + 1) : '';
         const base0 = (cut0 >= 0 ? token.slice(cut0 + 1) : token).toLowerCase();
-        // локальный кэш текущего каталога — без сетевого запроса
-        let items: any[] = cut0 < 0 ? dirsRef.current
+        const targetDir = dirAbs(cwdRef.current, dirPart0);
+        const cachedDir = targetDir ? dirCacheRef.current.get(targetDir) : undefined;
+        const srcNames = cachedDir ? cachedDir.names : (cut0 < 0 ? dirsRef.current : []);
+        // локальный кэш каталога — без сетевого запроса
+        let items: any[] = srcNames
           .filter((d) => d.toLowerCase().startsWith(base0))
-          .map((d) => ({ name: d.replace(/\/$/, ''), path: d, isDir: d.endsWith('/') })) : [];
+          .map((d) => ({ name: d.replace(/\/$/, ''), path: dirPart0 + d, isDir: d.endsWith('/') }));
         if (!items.length) {
           try {
             items = await api.ssh.complete({ sessionId, connection, cwd: cwdRef.current, prefix: token });
           } catch (_) { items = []; }
-          if (!items.length && dirsRef.current.length && cut0 < 0) {
-            items = dirsRef.current
+          if (!items.length && srcNames.length) {
+            items = srcNames
               .filter((d) => d.toLowerCase().startsWith(base0))
-              .map((d) => ({ name: d.replace(/\/$/, ''), path: d, isDir: d.endsWith('/') }));
+              .map((d) => ({ name: d.replace(/\/$/, ''), path: dirPart0 + d, isDir: d.endsWith('/') }));
           }
         }
         if (!items.length) return false;
@@ -314,7 +368,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       if (data === '\r' || data === '\n') {
         pushHist(line);
         const m = line.trim().match(/^cd(?:\s+(.+))?$/);
-        if (m) setCwd((c) => resolveRemote(c === '~' ? (homePath || '/') : c, m[1] || '~', homePath));
+        if (m) setCwd((c) => resolveRemote(c === '~' ? (homeRef.current || '/') : c, m[1] || '~', homeRef.current || homePath));
         lineRef.current = '';
         setSugg([]);
         return;
@@ -398,7 +452,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
 
   useEffect(() => { sugRef.current = sugg; selRef.current = sel; }, [sugg, sel]);
 
-  const subst = (cmd: string) => cmd.replace(/\{\{path\}\}/g, cwdRef.current === '~' ? (homePath || '.') : cwdRef.current);
+  const subst = (cmd: string) => cmd.replace(/\{\{path\}\}/g, cwdRef.current === '~' ? (homeRef.current || homePath || '.') : cwdRef.current);
 
   const runTemplate = (cmd: string) => {
     const text = subst(cmd);
