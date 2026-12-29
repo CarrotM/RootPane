@@ -62,6 +62,8 @@ export type PaneState = {
   activeId: string;
 };
 
+export type ConnectionFavorite = { id: string; name: string; path: string };
+
 export type Connection = {
   id: string;
   name: string;
@@ -83,6 +85,7 @@ export type Connection = {
   proxyJump?: string;
   sudoPassword?: string;
   groupId?: string;
+  favorites?: ConnectionFavorite[];
 };
 
 export type Settings = {
@@ -109,6 +112,8 @@ export type Settings = {
     layout: 'dual' | 'single';
     restoreTabs: boolean;
     sidebarWidth: number;
+    viewMode?: 'both' | 'terminal' | 'files';
+    viewModes?: ('both' | 'terminal' | 'files')[];
     collapsedSections?: string[];
     quickPanelOpen?: boolean;
   };

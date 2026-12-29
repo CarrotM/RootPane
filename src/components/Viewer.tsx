@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../lib/icons';
 import { api, errText } from '../api';
 import { fmtDate, fmtSize } from '../lib/format';
@@ -13,7 +13,7 @@ const b64ToText = (b64: string) => {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 };
-const toFzUrl = (p: string) => 'fzfile://' + encodeURI(p.replace(/\\/g, '/').replace(/^([^/])/, '/$1'));
+const toFzUrl = (p: string) => 'fzfile://' + encodeURI(p.replace(/\\/g, '/').replace(/^([^/])/, '/$1')).replace(/#/g, '%23').replace(/\?/g, '%3F');
 
 type Mode = 'loading' | 'error' | 'code' | 'bigtext' | 'csv' | 'csvpage' | 'json' | 'image' | 'video' | 'audio' | 'pdf' | 'binary' | 'model' | 'doc' | 'sheets' | 'slides';
 
@@ -54,6 +54,12 @@ export function ViewerOverlay({
   const [pretty, setPretty] = useState(true);
   const [view, setView] = useState<'auto' | 'text' | 'table'>('auto');
   const [rows, setRows] = useState<string[][]>([]);
+  const [csvLimit, setCsvLimit] = useState(3000);
+  const [csvLoading, setCsvLoading] = useState(false);
+  const [csvDone, setCsvDone] = useState(false);
+  const csvLoadingRef = useRef(false);
+  const csvDoneRef = useRef(false);
+  const delimRef = useRef('\t');
   const [delim, setDelim] = useState('\t');
   const [header, setHeader] = useState(!!settings?.viewer?.csvHeader);
   const [dirty, setDirty] = useState(false);
@@ -65,6 +71,12 @@ export function ViewerOverlay({
   const [enc, setEnc] = useState('auto');
   const [detected, setDetected] = useState('');
   const [imgFailed, setImgFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [videoPreparing, setVideoPreparing] = useState(false);
+  const [videoError, setVideoError] = useState('');
+  const videoTriedRef = useRef(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoFallbackUrlRef = useRef('');
   const [docHtml, setDocHtml] = useState('');
   const [sheets, setSheets] = useState<{ name: string; rows: string[][] }[]>([]);
   const [slides, setSlides] = useState<string[]>([]);
@@ -79,8 +91,8 @@ export function ViewerOverlay({
   const loadChunkText = async (offset: number) => {
     const r = await api.fs.readChunkText(uri, offset, pageSize, enc === 'auto' ? undefined : enc);
     setDetected(r.encoding);
-    setPage({ offset, loaded: r.usedBytes, total: r.size });
-    return { chunk: r.text, size: r.size, eof: r.eof, encoding: r.encoding };
+    setPage({ offset, loaded: r.usedBytes || pageSize, total: r.size });
+    return { chunk: r.text, size: r.size, eof: r.eof, encoding: r.encoding, usedBytes: r.usedBytes || 0 };
   };
 
   const loadPageText = async (offset: number) => {
@@ -105,15 +117,31 @@ export function ViewerOverlay({
     }
   };
 
-  const loadCsvPage = async (offset: number) => {
-    const { chunk, size: total } = await loadChunkText(offset);
-    const d = settings?.viewer?.csvDelimiter && settings.viewer.csvDelimiter !== 'auto' ? settings.viewer.csvDelimiter : detectDelimiter(chunk);
-    const parsed = parseCsv(chunk, d);
-    setDelim(d);
-    setRows(parsed.rows.slice(0, 5000));
-    const restBytes = new TextEncoder().encode(parsed.rest).length;
-    setPage({ offset, loaded: Math.max(1, pageSize - restBytes), total });
-    setMode('csvpage');
+  const loadCsvPage = async (offset: number, append = false) => {
+    if (csvLoadingRef.current) return;
+    if (append && csvDoneRef.current) return;
+    csvLoadingRef.current = true;
+    setCsvLoading(true);
+    try {
+      const { chunk, size: total, usedBytes, eof } = await loadChunkText(offset);
+      const d = append && delimRef.current ? delimRef.current : (settings?.viewer?.csvDelimiter && settings.viewer.csvDelimiter !== 'auto' ? settings.viewer.csvDelimiter : detectDelimiter(chunk));
+      delimRef.current = d;
+      if (!append) setDelim(d);
+      const parsed = parseCsv(chunk, d);
+      const restBytes = new TextEncoder().encode(parsed.rest).length;
+      // сервер уже обрезает текст по границе строки и возвращает реально использованные байты
+      const consumed = usedBytes > 0 ? usedBytes : Math.max(1, pageSize - restBytes);
+      if (append) setRows((prev) => [...prev, ...parsed.rows]);
+      else setRows(parsed.rows);
+      setPage({ offset, loaded: consumed, total });
+      const done = !!eof || offset + consumed >= total;
+      csvDoneRef.current = done;
+      setCsvDone(done);
+      setMode('csvpage');
+    } finally {
+      csvLoadingRef.current = false;
+      setCsvLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -122,7 +150,17 @@ export function ViewerOverlay({
     setError('');
     setText('');
     setRows([]);
+    setCsvLimit(3000);
+    setCsvDone(false);
+    csvDoneRef.current = false;
+    csvLoadingRef.current = false;
+    setCsvLoading(false);
     setDirty(false);
+    setVideoFailed(false);
+    setVideoPreparing(false);
+    setVideoError('');
+    videoTriedRef.current = false;
+    videoFallbackUrlRef.current = '';
     (async () => {
       try {
         const hint = await api.fs.detect(uri).catch(() => null as any);
@@ -167,6 +205,7 @@ export function ViewerOverlay({
             const parsed = parseCsv(r.text, d);
             setDelim(d);
             setRows(parsed.rows);
+            setCsvLimit(3000);
             setText(r.text);
             setIsFull(true);
             setMode('csv');
@@ -257,6 +296,8 @@ export function ViewerOverlay({
     if (!matcher) return rows;
     return rows.filter((r) => r.some((c) => matcher.test(String(c))));
   }, [rows, matcher]);
+  const csvDataRows = header ? filteredRows.slice(1) : filteredRows;
+  const csvVisibleRows = mode === 'csv' ? csvDataRows.slice(0, csvLimit) : csvDataRows;
 
   const saveCsv = async () => {
     setSaving(true);
@@ -276,13 +317,23 @@ export function ViewerOverlay({
   const pageNext = async () => {
     const nextOffset = page.offset + Math.max(1, page.loaded);
     if (nextOffset >= page.total) return;
-    if (mode === 'csvpage') await loadCsvPage(nextOffset);
+    if (mode === 'csvpage') await loadCsvPage(nextOffset, true);
     else await loadPageText(nextOffset);
   };
   const pagePrev = async () => {
-    const prev = Math.max(0, page.offset - pageSize);
-    if (mode === 'csvpage') await loadCsvPage(prev);
-    else await loadPageText(prev);
+    const prev = Math.max(0, page.offset - Math.max(1, page.loaded || pageSize));
+    await loadPageText(prev);
+  };
+  const onCsvScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight < el.scrollHeight - 120) return;
+    if (mode === 'csv') {
+      if (csvLimit < csvDataRows.length) setCsvLimit((n) => Math.min(csvDataRows.length, n + 3000));
+    } else if (mode === 'csvpage') {
+      if (csvLoadingRef.current || csvDoneRef.current) return;
+      const nextOffset = page.offset + Math.max(1, page.loaded);
+      if (nextOffset < page.total) void loadCsvPage(nextOffset, true);
+    }
   };
 
   useEffect(() => {
@@ -311,6 +362,42 @@ export function ViewerOverlay({
       return () => clearTimeout(t);
     }
   }, [mode, text]);
+
+  const startVideoFallback = async () => {
+    if (videoTriedRef.current) return;
+    videoTriedRef.current = true;
+    setVideoPreparing(true);
+    setVideoError('');
+    try {
+      const p = await (api.fs as any).previewVideo(uri);
+      const u = toFzUrl(p);
+      videoFallbackUrlRef.current = u;
+      setMediaUrl(u);
+    } catch (e) {
+      setVideoError(errText(e));
+      setVideoFailed(true);
+    } finally {
+      setVideoPreparing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (mode !== 'video' || videoFailed || videoPreparing) return;
+    const t = setTimeout(() => {
+      const v = videoRef.current;
+      if (!v || v.readyState >= 2) return;
+      if (videoTriedRef.current) {
+        if (videoFallbackUrlRef.current && mediaUrl === videoFallbackUrlRef.current) {
+          setVideoError('Не удалось воспроизвести видео после подготовки');
+          setVideoFailed(true);
+        }
+        return;
+      }
+      void startVideoFallback();
+    }, 3200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, mediaUrl, videoFailed, videoPreparing, uri]);
 
   const headerCells = rows[0] || [];
 
@@ -443,7 +530,35 @@ export function ViewerOverlay({
           )}
           {mode === 'video' && (
             <div className="media-wrap">
-              <video className="viewer-video" src={mediaUrl} controls autoPlay={false} />
+              {!videoFailed ? (
+                <>
+                  <video
+                    key={mediaUrl}
+                    ref={videoRef}
+                    className={'viewer-video' + (videoPreparing ? ' preparing' : '')}
+                    src={mediaUrl}
+                    controls
+                    autoPlay={false}
+                    onError={() => {
+                      if (videoFallbackUrlRef.current && mediaUrl === videoFallbackUrlRef.current) {
+                        setVideoFailed(true); setVideoPreparing(false); return;
+                      }
+                      if (videoTriedRef.current) return;
+                      void startVideoFallback();
+                    }}
+                  />
+                  {videoPreparing && <div className="media-note"><div className="spinner" /> Подготовка видео для просмотра…</div>}
+                </>
+              ) : (
+                <div className="list-empty" style={{ position: 'static', margin: 'auto', maxWidth: 560 }}>
+                  <Icon name="play" size={34} style={{ opacity: 0.25 }} />
+                  <div className="big">Не удалось воспроизвести видео</div>
+                  <div className="sub">{videoError || 'Формат или кодек не поддерживается встроенным просмотрщиком.'}</div>
+                  <div className="flex" style={{ marginTop: 10 }}>
+                    <button className="btn sm" onClick={() => api.fs.open(uri)}><Icon name="external" size={13} />Открыть внешним приложением</button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {mode === 'audio' && (
@@ -562,16 +677,27 @@ export function ViewerOverlay({
                 </label>
                 {mode === 'csvpage' && (
                   <>
-                    <button className="btn sm" onClick={pagePrev} disabled={page.offset === 0}><Icon name="chevron-left" size={12} /></button>
-                    <button className="btn sm" onClick={pageNext} disabled={page.offset + pageSize >= page.total}><Icon name="chevron-right" size={12} /></button>
-                    <span className="mono muted">{fmtSize(page.offset)} / {fmtSize(page.total)}</span>
+                    {!csvDone && (
+                      <button className="btn sm" onClick={() => void pageNext()} disabled={csvLoading}>
+                        {csvLoading ? <div className="spinner" /> : <Icon name="chevron-right" size={12} />}Загрузить ещё
+                      </button>
+                    )}
+                    <span className="mono muted">{fmtSize(page.offset + page.loaded)} / {fmtSize(page.total)}</span>
+                  </>
+                )}
+                {mode === 'csv' && csvDataRows.length > 3000 && (
+                  <>
+                    {csvLimit < csvDataRows.length && (
+                      <button className="btn sm" onClick={() => setCsvLimit((n) => Math.min(csvDataRows.length, n + 3000))}><Icon name="chevron-right" size={12} />Показать ещё 3000</button>
+                    )}
+                    <span className="mono muted">показано {Math.min(csvLimit, csvDataRows.length)} из {csvDataRows.length}</span>
                   </>
                 )}
                 <span className="grow" />
-                {mode === 'csvpage' && <span className="badge warn">постранично</span>}
+                {mode === 'csvpage' && <span className="badge warn">загрузка по мере прокрутки</span>}
                 {mode === 'csv' && <span className="badge ok">полный файл · можно править</span>}
               </div>
-              <div className="csv-scroll">
+              <div className="csv-scroll" onScroll={onCsvScroll}>
                 <table className="csv-table">
                   <thead>
                     <tr>
@@ -582,7 +708,7 @@ export function ViewerOverlay({
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredRows.slice(header ? 1 : 0).slice(0, 3000).map((r, ri) => {
+                    {csvVisibleRows.map((r, ri) => {
                       const realIndex = rows.indexOf(r);
                       return (
                         <tr key={ri}>
@@ -620,7 +746,8 @@ export function ViewerOverlay({
                     })}
                   </tbody>
                 </table>
-                {mode === 'csv' && rows.length > 3001 && <div className="field-hint" style={{ padding: 8 }}>Показаны первые 3000 строк из {rows.length}. Поиск/фильтр работает по всем.</div>}
+                {mode === 'csv' && csvDataRows.length > 3000 && <div className="field-hint" style={{ padding: 8 }}>Показаны строки 1–{Math.min(csvLimit, csvDataRows.length)} из {csvDataRows.length}. Прокрутите таблицу до конца — следующие строки загрузятся автоматически.</div>}
+                {mode === 'csvpage' && <div className="field-hint" style={{ padding: 8 }}>{csvLoading ? 'Загрузка следующей страницы…' : csvDone ? `Все строки загружены (${rows.length}).` : `Загружено строк: ${rows.length}. Прокрутите таблицу до конца — следующая страница загрузится автоматически.`}</div>}
               </div>
             </div>
           )}

@@ -28,7 +28,7 @@ export function TitleBar({
 }) {
   return (
     <div className="titlebar">
-      <button className="icon-btn" title="Боковая панель (Ctrl+B)" onClick={onToggleSidebar}>
+      <button data-hotkey="title.sidebar" className="icon-btn" title="Боковая панель (Ctrl+B)" onClick={onToggleSidebar}>
         <Icon name="sidebar" size={15} />
       </button>
       <div className="brand">
@@ -50,22 +50,22 @@ export function TitleBar({
       )}
       <div className="spacer" />
       <div className="actions">
-        <button className="icon-btn" title="Поиск (Alt+F7)" onClick={onSearch}>
+        <button data-hotkey="title.search" className="icon-btn" title="Поиск (Alt+F7)" onClick={onSearch}>
           <Icon name="search" size={15} />
         </button>
-        <button className="icon-btn" title="Сетевые диски" onClick={onNetwork}>
+        <button data-hotkey="title.network" className="icon-btn" title="Сетевые диски" onClick={onNetwork}>
           <Icon name="network" size={15} />
         </button>
-        <button className="icon-btn" title="Настройки (Ctrl+,)" onClick={onSettings}>
+        <button data-hotkey="title.settings" className="icon-btn" title="Настройки (Ctrl+,)" onClick={onSettings}>
           <Icon name="settings" size={15} />
         </button>
       </div>
       <div className="win-controls">
-        <button onClick={onMinimize} title="Свернуть"><Icon name="minus" size={14} /></button>
-        <button onClick={onMaximize} title={maximized ? 'Восстановить' : 'Развернуть'}>
+        <button data-hotkey="win.minimize" onClick={onMinimize} title="Свернуть"><Icon name="minus" size={14} /></button>
+        <button data-hotkey="win.maximize" onClick={onMaximize} title={maximized ? 'Восстановить' : 'Развернуть'}>
           <Icon name={maximized ? 'restore' : 'square'} size={13} />
         </button>
-        <button className="close" onClick={onCloseClosed} title="Закрыть"><Icon name="x" size={14} /></button>
+        <button data-hotkey="win.close" className="close" onClick={onCloseClosed} title="Закрыть"><Icon name="x" size={14} /></button>
       </div>
     </div>
   );

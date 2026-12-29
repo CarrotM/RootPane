@@ -82,13 +82,23 @@ export function ModelView({ url, uri, ext, name, onError }: { url: string; uri?:
       const mod: any = await import('occt-import-js');
       let wasmBinary: ArrayBuffer | undefined;
       try {
-        const b64 = await api.app.occtWasm();
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        wasmBinary = bytes.buffer;
-      } catch (_) {
-        wasmBinary = undefined;
+        if (location.protocol === 'https:') {
+          const r = await fetch('occt-import-js.wasm');
+          if (r.ok) wasmBinary = await r.arrayBuffer();
+        }
+      } catch (_) {}
+      if (!wasmBinary) {
+        try {
+          const b64 = await api.app.occtWasm();
+          if (b64) {
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            wasmBinary = bytes.buffer;
+          }
+        } catch (_) {
+          wasmBinary = undefined;
+        }
       }
       const occt = await mod.default(wasmBinary ? { wasmBinary } : {});
       const res = occt.ReadStepFile(new Uint8Array(buf), null);

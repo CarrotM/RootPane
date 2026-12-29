@@ -1,3 +1,5 @@
+import { CmdStats, commandCount, frecentCommands, learnedCommands, learnedSubcommands } from './cmdMemory';
+
 export type Suggestion = { text: string; hint?: string; type?: 'cmd' | 'arg' | 'path' | 'hist' | 'tpl' };
 
 const GENERIC = [
@@ -42,7 +44,7 @@ const PHP = ['-v', '-m', '-i', '-l', '-r', '-S 127.0.0.1:8000', 'artisan', '-d d
 const PYTHON = ['-V', '-m venv .venv', '-m pip install -r requirements.txt', '-m pip freeze', 'manage.py runserver 0.0.0.0:8000', 'manage.py migrate', 'manage.py makemigrations', 'manage.py createsuperuser', '-c "print(1)"'];
 const NPM = ['install', 'run dev', 'run build', 'ci', 'update', 'audit fix', 'start', 'test'];
 
-type Ctx = { history: string[]; templates: { name: string; command: string }[]; dirs: string[]; cwd?: string };
+type Ctx = { history: string[]; templates: { name: string; command: string }[]; dirs: string[]; cwd?: string; stats?: CmdStats };
 
 function rank(list: Suggestion[], partial: string): Suggestion[] {
   const p = partial.toLowerCase();
@@ -50,6 +52,23 @@ function rank(list: Suggestion[], partial: string): Suggestion[] {
   const starts = list.filter((s) => s.text.toLowerCase().startsWith(p));
   const contains = list.filter((s) => !s.text.toLowerCase().startsWith(p) && s.text.toLowerCase().includes(p));
   return [...starts, ...contains];
+}
+
+function rankByFrequency(list: Suggestion[], partial: string, stats?: CmdStats): Suggestion[] {
+  const p = partial.toLowerCase();
+  const weighted = (s: Suggestion) => {
+    // для аргументов статистика хранится по полной команде; базовый вес уже задан порядком списка
+    const c = commandCount(stats, s.text);
+    return c;
+  };
+  const indexed = list.map((s, i) => ({ s, i }));
+  const starts = indexed.filter((x) => !p || x.s.text.toLowerCase().startsWith(p));
+  const contains = p ? indexed.filter((x) => !x.s.text.toLowerCase().startsWith(p) && x.s.text.toLowerCase().includes(p)) : [];
+  const sortFn = (a: { s: Suggestion; i: number }, b: { s: Suggestion; i: number }) => {
+    const w = weighted(b.s) - weighted(a.s);
+    return w || a.i - b.i;
+  };
+  return [...starts.sort(sortFn), ...contains.sort(sortFn)].map((x) => x.s);
 }
 
 const mk = (list: string[], type: Suggestion['type'] = 'arg', hint?: string): Suggestion[] => list.map((text) => ({ text, type, hint }));
@@ -63,11 +82,19 @@ export function suggest(line: string, ctx: Ctx): Suggestion[] {
 
   // templates (always available at start of a line)
   const tpl: Suggestion[] = (ctx.templates || []).map((t) => ({ text: t.command, hint: 'шаблон: ' + t.name, type: 'tpl' }));
+  const stats = ctx.stats;
+  const freqPool = frecentCommands(stats, ctx.history, 120);
 
   if (!prefixTokens.length) {
-    const hist: Suggestion[] = ctx.history.slice(0, 40).map((h) => ({ text: h, hint: 'история', type: 'hist' }));
-    const cmds = mk(GENERIC, 'cmd');
-    return dedupe(rank(dedupe([...tpl, ...hist, ...cmds]), partial)).slice(0, 14);
+    const histFiltered = ctx.history.filter((h) => h && h.length <= 400);
+    const hist: Suggestion[] = freqPool.map((h) => {
+      const cnt = commandCount(stats, h);
+      const inHist = histFiltered.includes(h);
+      return { text: h, hint: cnt > 1 ? `часто ×${cnt}` : (inHist ? 'история' : 'команда'), type: 'hist' as const };
+    });
+    const learned = learnedCommands(stats, 80).filter((c) => !GENERIC.includes(c));
+    const cmds = mk([...learned, ...GENERIC], 'cmd', 'команда');
+    return dedupe(rankByFrequency(dedupe([...tpl, ...hist, ...cmds]), partial, stats)).slice(0, 18);
   }
 
   let baseIdx = 0;
@@ -121,6 +148,14 @@ export function suggest(line: string, ctx: Ctx): Suggestion[] {
     list = mk(SYSTEMCTL, 'arg');
   }
 
+  // Частые аргументы из собственной истории: `docker lo` -> `logs -f` и т.п.
+  if (base) {
+    const learnedArgs = learnedSubcommands(stats, base, 40)
+      .filter((x) => x !== sub || !partial)
+      .map((text) => ({ text, hint: 'часто', type: 'arg' as const }));
+    if (learnedArgs.length) list = [...learnedArgs, ...list];
+  }
+
   if (pathLike && ctx.dirs.length) {
     const slash = partial.lastIndexOf('/');
     const dirPart = slash >= 0 ? partial.slice(0, slash + 1) : '';
@@ -128,11 +163,14 @@ export function suggest(line: string, ctx: Ctx): Suggestion[] {
     const paths: Suggestion[] = ctx.dirs
       .filter((d) => d.toLowerCase().startsWith(namePart.toLowerCase()))
       .slice(0, 8)
-      .map((d) => ({ text: dirPart + d, hint: 'папка', type: 'path' }));
+      .map((d) => ({ text: dirPart + d, hint: 'папка', type: 'path' as any }));
     list = [...paths, ...list];
   }
 
-  return dedupe(rank(dedupe(list), partial)).slice(0, 12);
+  const merged = dedupe(list);
+  // аргументные подсказки из памяти должны идти выше универсальных, но без потери релевантности
+  const ranked = partial ? rankByFrequency(merged, partial, stats) : merged;
+  return dedupe(ranked).slice(0, 16);
 }
 
 function dedupe(list: Suggestion[]): Suggestion[] {
@@ -153,4 +191,24 @@ export function applySuggestion(line: string, text: string, endsWithSpace: boole
   const idx = line.search(/\S+$/);
   if (idx === -1) return text;
   return line.slice(0, idx) + text;
+}
+
+export type GhostCompletion = { hint: string; next: string; item: Suggestion };
+
+/**
+ * Zsh-подсказка: продолжение текущей строки серым текстом.
+ * Показываем только когда курсор в конце строки и подсказка реально дополняет введённое.
+ */
+export function ghostCompletion(line: string, cursor: number, ctx: Ctx): GhostCompletion | null {
+  if (!line.trim() || cursor !== line.length) return null;
+  const endsWithSpace = /\s$/.test(line);
+  const items = suggest(line, ctx);
+  for (const item of items) {
+    if (!item.text) continue;
+    const next = applySuggestion(line, item.text, endsWithSpace);
+    if (!next || next.length <= line.length) continue;
+    if (!next.toLowerCase().startsWith(line.toLowerCase())) continue;
+    return { hint: next.slice(line.length), next, item };
+  }
+  return null;
 }

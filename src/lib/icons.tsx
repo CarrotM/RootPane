@@ -19,6 +19,8 @@ const P: Record<string, React.ReactNode> = {
   music: <><path d="M9 18V6.5l10-2V16" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="16.5" cy="16" r="2.5" /></>,
   'layout-dual': <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M12 4.5v15" /></>,
   'layout-single': <rect x="3" y="4.5" width="18" height="15" rx="2" />,
+  'layout-both': <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 14.5h18" /><path d="M8 11.5h8" /></>,
+  'swap-horizontal': <><path d="M4 8.5h15" /><path d="m15.5 5 3.5 3.5-3.5 3.5" /><path d="M20 15.5H5" /><path d="m8.5 12-3.5 3.5L8.5 19" /></>,
   cube: <><path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6Z" /><path d="m4 7.6 8 4.4 8-4.4M12 12v8.8" /></>,
   group: <><rect x="3" y="5" width="8" height="14" rx="1.6" /><rect x="13" y="5" width="8" height="14" rx="1.6" /></>,
   book: <><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5v-13Z" /><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5v-13Z" /></>,

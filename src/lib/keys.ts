@@ -28,7 +28,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'extract', label: 'Распаковать', group: 'Файлы', def: 'Ctrl+Shift+E' },
   { id: 'bookmark', label: 'Добавить в избранное', group: 'Сервис', def: 'Ctrl+D' },
   { id: 'search', label: 'Поиск файлов', group: 'Сервис', def: 'Alt+F7' },
-  { id: 'terminal', label: 'SSH-терминал', group: 'Сервис', def: 'Ctrl+O' },
+  { id: 'terminal', label: 'Режим: файлы + терминал / только терминал / только файлы', group: 'Панели', def: 'Ctrl+O' },
   { id: 'settings', label: 'Настройки', group: 'Сервис', def: 'Ctrl+,' },
   { id: 'help', label: 'Справка по клавишам', group: 'Сервис', def: 'F1' }
 ];

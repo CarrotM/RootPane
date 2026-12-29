@@ -5,30 +5,65 @@ import { Pane } from './components/Pane';
 import { EditorOverlay } from './components/Editor';
 import { ViewerOverlay } from './components/Viewer';
 import { TerminalDock, TerminalSession } from './components/TerminalDock';
-import { ContextMenu, CtxItem, Modal, ProgressOverlay, Toast, Toasts, Field } from './components/ui';
+import { ContextMenu, CtxItem, Modal, ProgressOverlay, Toast, Toasts, Field, HotkeyInput } from './components/ui';
 import {
   ArchiveDialog, ConnectionDialog, DeleteDialog, ExtractDialog, MkdirDialog, NetworkDialog, PermDialog, RenameDialog,
   SearchDialog, SshConfigDialog, TransferDialog, NewFileDialog
 } from './components/Dialogs';
 import { SettingsDialog } from './components/SettingsDialog';
 import { BigEditorOverlay } from './components/BigEditor';
-import { BookmarkDialog, GroupDialog, HelpDialog, ProfileTemplatesDialog, SudoDialog, TemplateEditDialog } from './components/ExtraDialogs';
+import { ArchivePasswordDialog, BookmarkDialog, ConflictDialog, FavoritePathDialog, GroupDialog, HelpDialog, PasteFilesDialog, ProfileTemplatesDialog, SshChooserDialog, SudoDialog, TemplateEditDialog } from './components/ExtraDialogs';
+import { TooltipLayer } from './components/TooltipLayer';
 import { ScopedTemplate } from './components/TemplatesMenu';
 import { Icon } from './lib/icons';
 import { api, errText } from './api';
-import { Bookmark, Connection, Entry, PaneState, Settings, TabState } from './types';
+import { Bookmark, Connection, ConnectionFavorite, Entry, PaneState, Settings, TabState } from './types';
 import { basename, fromB64url, arcRoot, parseUri, parentUri, resolveRemote } from './lib/uri';
 import { computeView } from './lib/view';
 import { fmtSize } from './lib/format';
-import { currentKeys, resolveAction } from './lib/keys';
+import { currentKeys, resolveAction, matchSpec, formatSpec } from './lib/keys';
 import { isMedia } from './lib/lang';
+import { allTemplateGroups } from './lib/templates';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const MB = 1024 * 1024;
+type ViewMode = 'both' | 'terminal' | 'files';
+const ALL_VIEW_MODES: ViewMode[] = ['both', 'terminal', 'files'];
+function allowedViewModes(st: any): ViewMode[] {
+  const list = (st?.ui?.viewModes || ALL_VIEW_MODES).filter((m: any) => ALL_VIEW_MODES.includes(m));
+  return list.length ? list : ALL_VIEW_MODES;
+}
+function resolveViewMode(st: any): ViewMode {
+  const modes = allowedViewModes(st);
+  const cur = st?.ui?.viewMode as ViewMode;
+  return modes.includes(cur) ? cur : modes[0];
+}
+
+/** Устойчивый CSS-селектор кнопки для привязки горячей клавиши. */
+function cssPathFor(el: HTMLElement): string {
+  const dh = el.getAttribute('data-hotkey');
+  if (dh) return `[data-hotkey="${dh.replace(/["\\]/g, '\\$&')}"]`;
+  if (el.id) return '#' + el.id;
+  const parts: string[] = [];
+  let node: HTMLElement | null = el;
+  while (node && node !== document.body && node.nodeType === 1) {
+    if (node.id) { parts.unshift('#' + node.id); break; }
+    const h = node.getAttribute('data-hotkey');
+    if (h) { parts.unshift(`[data-hotkey="${h.replace(/["\\]/g, '\\$&')}"]`); break; }
+    let tag = node.tagName.toLowerCase();
+    const parent = node.parentElement;
+    if (!parent) break;
+    const sibs = Array.from(parent.children).filter((x) => x.tagName === node!.tagName);
+    if (sibs.length > 1) tag += `:nth-of-type(${sibs.indexOf(node) + 1})`;
+    parts.unshift(tag);
+    node = parent;
+  }
+  return parts.join(' > ');
+}
 
 const DEFAULT_SETTINGS: any = {
   theme: 'dark', accent: '#5b9dff',
-  ui: { showHidden: false, dirsFirst: true, sortBy: 'name', sortDir: 'asc', fontSize: 13, rowHeight: 28, showIcons: true, confirmDelete: true, useTrash: true, splitRatio: 0.5, showSidebar: true, terminalHeight: 300, dateFormat: 'short', layout: 'dual', restoreTabs: false, sidebarWidth: 236 },
+  ui: { showHidden: false, dirsFirst: true, sortBy: 'name', sortDir: 'asc', fontSize: 13, rowHeight: 28, showIcons: true, confirmDelete: true, useTrash: true, splitRatio: 0.5, showSidebar: true, terminalHeight: 300, dateFormat: 'short', layout: 'dual', restoreTabs: false, sidebarWidth: 236, viewMode: 'both', viewModes: ['both', 'terminal', 'files'] },
   editor: { fontSize: 13, wordWrap: true, tabSize: 4, autoSave: false, maxSizeMb: 12 },
   terminal: { fontSize: 13, fontFamily: 'Cascadia Mono, Consolas, monospace', cursorBlink: true },
   viewer: { pageSizeKb: 256, csvHeader: true, csvDelimiter: 'auto' },
@@ -47,6 +82,7 @@ type DialogState =
   | { type: 'delete'; items: Entry[] }
   | { type: 'archive'; items: Entry[] }
   | { type: 'extract'; archiveUri: string; entries: string[] }
+  | { type: 'arcpass'; archiveUri: string; paneId: 'left' | 'right'; name: string }
   | { type: 'network' }
   | { type: 'netauth'; drive: any }
   | { type: 'conn'; initial?: Connection | null }
@@ -62,7 +98,10 @@ type DialogState =
   | { type: 'conflicts'; pending: { mode: 'copy' | 'move'; items: Entry[]; destUri: string; newName?: string; destName?: string } }
   | { type: 'newfile' }
   | { type: 'templateEdit'; template: any }
+  | { type: 'favorite'; connectionId: string; initialPath?: string; initialName?: string }
+  | { type: 'sshChooser' }
   | { type: 'perm'; kind: 'chmod' | 'chown'; items: Entry[] }
+  | { type: 'pasteFiles'; files: string[]; destUri: string; destLabel: string }
   | null;
 
 const normUri = (uri: string): string => String(uri || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -76,9 +115,9 @@ export default function App() {
   const [sessions, setSessions] = useState<SftpSession[]>([]);
   const [terminals, setTerminals] = useState<TerminalSession[]>([]);
   const sessionPolicyRef = useRef<string>('');
-  const [rememberConflict, setRememberConflict] = useState(false);
+  const sessionDeleteRef = useRef<{ trash: boolean } | null>(null);
+  const termPrevRef = useRef<string[]>([]);
   const [focusFlash, setFocusFlash] = useState('');
-  const [filesHidden, setFilesHidden] = useState(false);
   const [externalAsk, setExternalAsk] = useState<{ uri: string; temp: string; name: string } | null>(null);
   const focusFlashTimer = useRef<any>(null);
   const collapsedSectionsRef = useRef<string[]>([]);
@@ -87,7 +126,6 @@ export default function App() {
   const updateChecked = useRef(false);
   const termsReadyRef = useRef(false);
   const lastTermsRef = useRef('');
-  const [termOpen, setTermOpen] = useState(false);
   const [activeTerm, setActiveTerm] = useState<string | null>(null);
   const [termHeight, setTermHeight] = useState(300);
   const [editor, setEditor] = useState<{ uri: string; name: string; size: number } | null>(null);
@@ -98,8 +136,10 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [ctx, setCtx] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null);
+  const [hotkeyEdit, setHotkeyEdit] = useState<{ key: string; label: string; current: string } | null>(null);
   const [maximized, setMaximized] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [busyCancel, setBusyCancel] = useState(false);
   const [syncthing, setSyncthing] = useState<{ enabled: boolean; data?: any; error?: string }>({ enabled: false });
 
   const panesRef = useRef(panes);
@@ -367,7 +407,7 @@ export default function App() {
                 setTerminals(restored);
                 const idx = Number.isFinite(st.terminal.activeSession) ? Math.min(st.terminal.activeSession, restored.length - 1) : restored.length - 1;
                 setActiveTerm(restored[Math.max(0, idx)].id);
-                setTermOpen(true);
+                ensureTerminalShown();
               }
               termsReadyRef.current = true;
             })();
@@ -492,18 +532,25 @@ export default function App() {
     return r.id;
   };
 
-  const openSftp = async (c: Connection, paneId?: 'left' | 'right') => {
+  const openSftp = async (c: Connection, paneId?: 'left' | 'right', atPath?: string) => {
     const pid = paneId || activePaneRef.current;
-    setBusy('Подключение к ' + c.host + '…');
+    const canCancel = typeof (window.api.ssh as any)?.cancelConnect === 'function';
+    setBusy('Подключение к ' + c.host + '…'); setBusyCancel(canCancel);
     try {
       const id = await ensureSession(c.id);
       const sess = sessionsRef.current.find((s) => s.id === id)!;
-      const start = c.defaultPath ? (c.defaultPath.startsWith('/') ? c.defaultPath : sess.home + '/' + c.defaultPath) : sess.home;
+      let start = c.defaultPath ? (c.defaultPath.startsWith('/') ? c.defaultPath : sess.home + '/' + c.defaultPath) : sess.home;
+      if (atPath) {
+        const p = String(atPath);
+        start = p === '~' ? sess.home : p.startsWith('~/') ? sess.home.replace(/\/$/, '') + '/' + p.slice(2) : (p.startsWith('/') ? p : sess.home.replace(/\/$/, '') + '/' + p);
+      }
       navigate(pid, `sftp://${id}${start}`, { newTab: true });
       toast('ok', `${c.user}@${c.host} подключён`, 'SFTP');
     } catch (err) {
-      toast('error', errText(err), 'SFTP: ошибка подключения');
-    } finally { setBusy(null); }
+      const msg = errText(err);
+      if (/отмен/i.test(msg)) toast('info', 'Подключение отменено', 'SFTP');
+      else toast('error', msg, 'SFTP: ошибка подключения');
+    } finally { setBusy(null); setBusyCancel(false); }
   };
 
   const closeSession = async (id: string) => {
@@ -577,22 +624,33 @@ export default function App() {
   };
 
   /* ---------------------------------- terminals ---------------------------------- */
+  const activateTerm = (id: string | null) => {
+    const prev = activeTermRef.current;
+    if (prev && prev !== id) termPrevRef.current = [prev, ...termPrevRef.current.filter((x) => x !== prev && x !== id)].slice(0, 30);
+    setActiveTerm(id);
+  };
   const openTerminal = async (c: Connection | null, atPath?: string) => {
-    if (!c) { setDialog({ type: 'conn' }); setTermOpen(true); return; }
-    setBusy('SSH-сессия…');
+    if (!c) { setDialog({ type: 'conn' }); ensureTerminalShown(); return; }
+    const nativeApi: any = window.api;
+    const canCancel = typeof nativeApi?.ssh?.cancelConnect === 'function';
+    setBusy('SSH-сессия…'); setBusyCancel(canCancel);
     try {
       const r = await api.ssh.shellOpen(c);
-      const sess: TerminalSession = { id: r.id, connId: c.id, title: c.name || c.host, connection: c, alive: true };
+      const sess: TerminalSession = { id: r.id, connId: c.id, title: c.name || c.host, connection: c, alive: true, cwd: atPath };
       setTerminals((t) => [...t, sess]);
-      setActiveTerm(r.id);
-      setTermOpen(true);
+      activateTerm(r.id);
+      ensureTerminalShown();
       if (atPath) {
-        const safe = String(atPath).replace(/'/g, "'" + String.fromCharCode(92, 92) + "''");
-        setTimeout(() => { api.ssh.shellWrite(r.id, `cd '${safe}'` + String.fromCharCode(13)).catch(() => {}); }, 700);
+        const p = String(atPath);
+        const q = (x: string) => "'" + x.replace(/'/g, "'" + String.fromCharCode(92) + "''") + "'";
+        const cd = p === '~' ? 'cd ~' : p.startsWith('~/') ? 'cd ~/' + q(p.slice(2)) : 'cd -- ' + q(p);
+        setTimeout(() => { api.ssh.shellWrite(r.id, cd + String.fromCharCode(13)).catch(() => {}); }, 700);
       }
     } catch (e) {
-      toast('error', errText(e), 'SSH: ошибка подключения');
-    } finally { setBusy(null); }
+      const msg = errText(e);
+      if (/отмен/i.test(msg)) toast('info', 'Подключение отменено', 'SSH');
+      else toast('error', msg, 'SSH: ошибка подключения');
+    } finally { setBusy(null); setBusyCancel(false); }
   };
 
   const openLocalTerminal = async (atPath?: string) => {
@@ -603,8 +661,8 @@ export default function App() {
       const r = await api.local.start({ cwd });
       const sess: TerminalSession = { id: r.id, connId: 'local', title: r.shellName || info?.supports?.shellName || 'Терминал', kind: 'local', alive: true, shellName: r.shellName, flavor: r.flavor, cwd: (r as any).cwd };
       setTerminals((t) => [...t, sess]);
-      setActiveTerm(r.id);
-      setTermOpen(true);
+      activateTerm(r.id);
+      ensureTerminalShown();
     } catch (e) {
       toast('error', errText(e), 'PowerShell');
     }
@@ -616,9 +674,9 @@ export default function App() {
       else openLocalTerminal();
       return;
     }
-    setTermOpen(true);
     const id = activeTermRef.current || terminalsRef.current.find((t) => t.alive)?.id || terminalsRef.current[0].id;
-    setActiveTerm(id);
+    activateTerm(id);
+    ensureTerminalShown();
     setTimeout(() => {
       const pane = document.querySelector('.dock-term-pane.active') || document.querySelector('.dock');
       const ta = pane ? (pane.querySelector('.xterm-helper-textarea') as HTMLElement | null) : null;
@@ -634,6 +692,7 @@ export default function App() {
   const openTerminalHere = async (uri?: string) => {
     const tab = tabOf(activePaneRef.current);
     if (!tab) return;
+    if (resolveViewMode(settingsRef.current) === 'files') patchSettings({ ui: { viewMode: 'both' } });
     const target = uri || tab.uri;
     if (tab.kind === 'sftp') {
       const sess = sessions.find((s) => s.id === tab.sessionId);
@@ -645,9 +704,31 @@ export default function App() {
   };
 
   const closeTerminal = async (id: string) => {
+    const list = terminalsRef.current;
+    const idx = list.findIndex((x) => x.id === id);
+    const remaining = list.filter((x) => x.id !== id);
+    const closingActive = activeTermRef.current === id;
+    termPrevRef.current = termPrevRef.current.filter((x) => x !== id);
     await api.ssh.shellClose(id).catch(() => {});
-    setTerminals((t) => t.filter((x) => x.id !== id));
-    setActiveTerm((cur) => (cur === id ? null : cur));
+    setTerminals(remaining);
+    if (!closingActive) return;
+    // Переключаемся на предыдущую активную вкладку, иначе на предыдущую по списку.
+    let next: string | null = null;
+    for (const h of termPrevRef.current) {
+      if (remaining.some((x) => x.id === h)) { next = h; break; }
+    }
+    if (!next && idx > 0 && remaining[idx - 1]) next = remaining[idx - 1].id;
+    if (!next && idx >= 0) {
+      const after = remaining[idx] || remaining[remaining.length - 1] || null;
+      next = after ? after.id : null;
+    }
+    termPrevRef.current = termPrevRef.current.filter((x) => x !== next);
+    setActiveTerm(next);
+    if (next) {
+      setTimeout(() => { (document.querySelector('.dock-term-pane.active .xterm-helper-textarea') as HTMLElement | null)?.focus(); }, 80);
+    } else {
+      ensureTerminalShown();
+    }
   };
 
   const localTemplates: ScopedTemplate[] = useMemo(() => {
@@ -707,9 +788,10 @@ export default function App() {
     } catch (e) { toast('error', errText(e)); }
   };
 
-  const doDelete = async (items: Entry[], trash: boolean) => {
+  const doDelete = async (items: Entry[], trash: boolean, remember = false) => {
     setDialog(null);
-    const tab = tabOf(activePane);
+    if (remember) sessionDeleteRef.current = { trash };
+    const tab = tabOf(activePaneRef.current);
     try {
       if (tab && tab.kind === 'sftp' && tab.sudo) {
         await api.ssh.sudoRemove({ sessionId: tab.sessionId, paths: items.map((i) => parseUri(i.uri).path) });
@@ -722,6 +804,11 @@ export default function App() {
       refreshBoth();
     } catch (e) { toast('error', errText(e)); }
   };
+  const askDelete = (items: Entry[]) => {
+    if (!items.length) return;
+    if (sessionDeleteRef.current) { void doDelete(items, sessionDeleteRef.current.trash, false); return; }
+    setDialog({ type: 'delete', items });
+  };
 
   const runTransfer = async (mode: 'copy' | 'move', items: Entry[], destUri: string, policy: string, newName?: string) => {
     setDialog(null);
@@ -733,13 +820,63 @@ export default function App() {
     setProgress({ opId, title: mode === 'copy' ? 'Копирование' : 'Перемещение', name: '', bytes: 0, totalBytes: 0, files: 0, filesTotal: items.length });
     try {
       const r = await api.fs.transfer({ uris: items.map((i) => i.uri), destUri: target, mode, policy: effPolicy, opId, destName });
-      if (r && r.needsDecision) { setProgress(null); setRememberConflict(false); setDialog({ type: 'conflicts', pending: { mode, items, destUri, newName: clean, destName } }); return; }
+      if (r && r.needsDecision) { setProgress(null); setDialog({ type: 'conflicts', pending: { mode, items, destUri, newName: clean, destName } }); return; }
       if (r && r.errors && r.errors.length) toast('warn', r.errors[0].error, 'Ошибки при переносе');
       else toast('ok', mode === 'copy' ? `Скопировано: ${r?.copied ?? items.length}` : `Перемещено: ${r?.moved ?? items.length}`);
       refreshBoth();
     } catch (e) {
       toast('error', errText(e), mode === 'copy' ? 'Ошибка копирования' : 'Ошибка перемещения');
     } finally { setProgress(null); }
+  };
+
+  const doPasteFiles = async (files: string[], destUri: string, destLabel: string, policy: 'rename' | 'replace' | 'skip') => {
+    setDialog(null);
+    const opId = 'op_' + uid();
+    setProgress({ opId, title: 'Вставка файлов', name: '', bytes: 0, totalBytes: 0, files: 0, filesTotal: files.length });
+    try {
+      const r = await api.fs.transfer({ uris: files, destUri, mode: 'copy', policy, opId });
+      if (r?.errors?.length) toast('warn', r.errors[0].error, 'Вставка файлов');
+      else toast('ok', `Вставлено файлов: ${r?.copied ?? files.length}`, destLabel);
+      const destNorm = String(destUri || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      (['left', 'right'] as const).forEach((pid) => {
+        const t = tabOf(pid);
+        if (t && String(t.uri || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === destNorm) refreshTab(pid);
+      });
+    } catch (e) {
+      toast('error', errText(e), 'Ошибка вставки');
+    } finally { setProgress(null); }
+  };
+
+  const copyFilesToClipboard = async (items: Entry[], label = '') => {
+    const usable = (items || []).filter((e) => e && !e.synthetic && !String(e.uri || '').startsWith('arc://'));
+    if (!usable.length) { toast('info', 'Нечего копировать в буфер обмена'); return; }
+    fileClipboardRef.current = { uris: usable.map((e) => e.uri) };
+    const localPaths: string[] = [];
+    for (const e of usable) {
+      const u = String(e.uri || '');
+      if (/^(?:sftp|arc):/i.test(u)) continue;
+      let path = String(e.path || u);
+      if (path.startsWith('file://')) { path = path.slice(7); if (path.startsWith('/') && path[2] === ':') path = path.slice(1); }
+      if (path) localPaths.push(path);
+    }
+    try {
+      if (localPaths.length && (window.api as any)?.app?.setClipboardFiles) await (window.api as any).app.setClipboardFiles(localPaths);
+      toast('ok', localPaths.length ? `Скопировано в буфер обмена: ${usable.length}` : `Скопировано в буфер приложения: ${usable.length}`, label || undefined);
+    } catch (e) { toast('error', errText(e), 'Буфер обмена'); }
+  };
+
+  const askPasteSelection = async (destUri: string, destLabel: string) => {
+    if (String(destUri).startsWith('arc://')) { toast('info', 'Вставка файлов в архив недоступна — распакуйте архив'); return; }
+    const anyApi: any = window.api;
+    try {
+      let files: string[] = [];
+      if (anyApi?.app?.clipboardFiles) {
+        try { files = (await anyApi.app.clipboardFiles()) || []; } catch (_) { files = []; }
+      }
+      if ((!files || !files.length) && fileClipboardRef.current?.uris?.length) files = fileClipboardRef.current.uris.slice();
+      if (!files || !files.length) { toast('info', 'В буфере обмена нет файлов'); return; }
+      setDialog({ type: 'pasteFiles', files, destUri, destLabel });
+    } catch (e) { toast('error', errText(e), 'Буфер обмена'); }
   };
 
   const doArchive = async (items: Entry[], name: string, format: string, password: string, level: number) => {
@@ -754,6 +891,16 @@ export default function App() {
       toast('ok', 'Архив создан: ' + name + ext);
       refreshTab(activePane);
     } catch (e) { toast('error', errText(e), 'Ошибка создания архива'); } finally { setBusy(null); }
+  };
+
+  const unlockArchive = async (archiveUri: string, password: string): Promise<string | null> => {
+    try {
+      await api.arc.setPassword({ archiveUri, password });
+      return null;
+    } catch (e: any) {
+      const m = errText(e);
+      return /неверн|wrong password|парол/i.test(m) ? 'Неверный пароль' : m;
+    }
   };
 
   const doExtract = async (archiveUri: string, entries: string[], destUri: string, password: string) => {
@@ -814,6 +961,7 @@ export default function App() {
     return view.slice(s, e + 1).filter((x) => !x.synthetic).map((x) => x.uri);
   };
 
+  const shiftSelRef = useRef<{ paneId: string; tabId: string; anchor: number; base: string[] } | null>(null);
   const setCursor = (paneId: 'left' | 'right', i: number, mods?: { shift?: boolean; ctrl?: boolean; keepSelection?: boolean }) => {
     const tab = tabOf(paneId);
     if (!tab) return;
@@ -821,17 +969,31 @@ export default function App() {
     const idx = Math.max(0, Math.min(view.length - 1, i));
     const entry = view[idx];
     if (!entry) return;
-    if (entry.synthetic) { updateTab(paneId, tab.id, { cursor: idx, ...(mods?.keepSelection ? {} : { anchor: idx, selected: [] }) }); return; }
-    const anchor = tab.anchor ?? tab.cursor ?? idx;
+    if (entry.synthetic) { updateTab(paneId, tab.id, { cursor: idx, ...((mods?.keepSelection || mods?.shift) ? {} : { anchor: idx, selected: [] }) }); return; }
     if (mods?.shift) {
-      // MC-логика: Shift добавляет только файл под фокусом, не пересчитывая диапазон
-      const sel = new Set(tab.selected);
-      sel.add(entry.uri);
+      // Shift+перемещение: инвертируем выделение в диапазоне от опорного файла
+      // (того, где указатель был в начале Shift-серии) до текущего положения.
+      // Повторное прохождение снимает выделение, обратное — возвращает.
+      const old = tab.cursor ?? idx;
+      let st = shiftSelRef.current;
+      if (!st || st.paneId !== paneId || st.tabId !== tab.id) {
+        st = { paneId, tabId: tab.id, anchor: old, base: [...tab.selected] };
+        shiftSelRef.current = st;
+      }
+      const sel = new Set(st.base);
+      const lo = Math.min(st.anchor, idx), hi = Math.max(st.anchor, idx);
+      for (let k = lo; k <= hi; k++) {
+        const e = view[k];
+        if (!e || e.synthetic) continue;
+        if (sel.has(e.uri)) sel.delete(e.uri); else sel.add(e.uri);
+      }
       updateTab(paneId, tab.id, { cursor: idx, anchor: idx, selected: [...sel] });
       return;
     }
+    shiftSelRef.current = null;
     if (mods?.keepSelection && !mods.shift && !mods.ctrl) {
-      updateTab(paneId, tab.id, { cursor: idx });
+      // просто перемещение указателя — выделение сохраняется
+      updateTab(paneId, tab.id, { cursor: idx, anchor: idx });
       return;
     }
     if (mods?.ctrl) {
@@ -994,10 +1156,73 @@ export default function App() {
     setTerminals((ts) => ts.map((t) => (t.connId === saved.id ? { ...t, connection: saved, title: saved.name || saved.host } : t)));
     return saved;
   };
+  const saveConnectionFavorite = async (name: string, path: string) => {
+    if (dialog?.type !== 'favorite') return;
+    const conn = settingsRef.current.connections.find((c) => c.id === dialog.connectionId);
+    if (!conn) { setDialog(null); return; }
+    const clean = path.trim().replace(/\/+$/, '') || '/';
+    const fav: ConnectionFavorite = { id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: name.trim() || clean.split('/').filter(Boolean).pop() || '/', path: clean };
+    await saveConnection({ ...conn, favorites: [...(conn.favorites || []), fav] });
+    setDialog(null);
+    toast('ok', fav.name, 'Избранный путь сохранён');
+  };
+
+  const removeConnectionFavorite = async (c: Connection, f: ConnectionFavorite) => {
+    await saveConnection({ ...c, favorites: (c.favorites || []).filter((x) => x.id !== f.id) });
+    toast('info', f.name, 'Удалено из избранного подключения');
+  };
+
+  const openAddFavorite = (c: Connection) => {
+    let path = '';
+    const tab = tabOf(activePaneRef.current);
+    const ftSess = sessionsRef.current.find((x) => x.id === tab?.sessionId);
+    if (tab?.kind === 'sftp' && ftSess?.connId === c.id) path = parseUri(tab.uri).path || '/';
+    if (!path) {
+      const at = terminalsRef.current.find((t) => t.id === activeTermRef.current && t.connId === c.id);
+      if (at?.cwd && at.cwd !== '~') path = at.cwd;
+    }
+    if (!path) path = c.defaultPath || '/';
+    setDialog({ type: 'favorite', connectionId: c.id, initialPath: path, initialName: path.split('/').filter(Boolean).pop() || 'Корень' });
+  };
+
+  const sshToolbarClick = () => {
+    const mode = resolveViewMode(settingsRef.current);
+    const activeSess = terminalsRef.current.find((t) => t.id === activeTermRef.current);
+    if (mode !== 'terminal') {
+      const tab = tabOf(activePaneRef.current);
+      if (tab?.kind === 'sftp') {
+        const sess = sessionsRef.current.find((s) => s.id === tab.sessionId);
+        const conn = settingsRef.current.connections.find((c) => c.id === sess?.connId);
+        if (conn) { void openTerminal(conn, parseUri(tab.uri).path); return; }
+      }
+    }
+    if (activeSess && activeSess.kind !== 'local' && activeSess.connection) {
+      const at = activeSess.cwd && activeSess.cwd !== '~' ? activeSess.cwd : undefined;
+      void openTerminal(activeSess.connection, at);
+      return;
+    }
+    const tab = tabOf(activePaneRef.current);
+    if (tab?.kind === 'sftp') {
+      const sess = sessionsRef.current.find((s) => s.id === tab.sessionId);
+      const conn = settingsRef.current.connections.find((c) => c.id === sess?.connId);
+      if (conn) { void openTerminal(conn, parseUri(tab.uri).path); return; }
+    }
+    setDialog({ type: 'sshChooser' });
+  };
 
   const importFromConfig = async (hosts: any[]) => {
+    const all = await api.conn.list();
     for (const h of hosts) {
-      await api.conn.save({ id: '', name: h.alias, host: h.host, port: h.port || 22, user: h.user || '', auth: 'key', keyPath: h.keyPath || '', configAlias: h.alias, color: '#5b9dff', templates: [] } as any);
+      const low = (v: any) => String(v || '').toLowerCase();
+      const existing = (all || []).find((c: any) =>
+        (low(c.configAlias) && low(c.configAlias) === low(h.alias)) ||
+        (low(c.host) && (low(c.host) === low(h.alias) || low(c.host) === low(h.host)) && (!c.user || !h.user || low(c.user) === low(h.user)))
+      );
+      if (existing) {
+        await api.conn.save({ ...existing, id: existing.id, keyPath: h.keyPath || existing.keyPath || '', configAlias: h.alias, proxyJump: existing.proxyJump || h.proxyJump || '', auth: h.keyPath ? 'key' : existing.auth });
+      } else {
+        await api.conn.save({ id: '', name: h.alias, host: h.host, port: h.port || 22, user: h.user || '', auth: 'key', keyPath: h.keyPath || '', configAlias: h.alias, proxyJump: h.proxyJump || '', color: '#5b9dff', templates: [] } as any);
+      }
     }
     setSettings(await api.settings.get());
     toast('ok', `Импортировано профилей: ${hosts.length}`);
@@ -1007,7 +1232,19 @@ export default function App() {
   const openEntry = async (paneId: 'left' | 'right', e: Entry) => {
     if (e.synthetic) { navigate(paneId, '..'); return; }
     if (e.isDir) { navigate(paneId, e.uri); return; }
-    if (e.archive) { navigate(paneId, arcRoot(e.uri)); return; }
+    if (e.archive) {
+      const target = arcRoot(e.uri);
+      try {
+        await api.fs.list(target);
+        navigate(paneId, target);
+      } catch (err: any) {
+        const msg = errText(err);
+        if (/ARCHIVE_PASSWORD_REQUIRED|парол|password|шифр|encrypted/i.test(msg)) {
+          setDialog({ type: 'arcpass', archiveUri: e.uri, paneId, name: e.name });
+        } else navigate(paneId, target);
+      }
+      return;
+    }
     const extCfg = settingsRef.current.external;
     if (extCfg?.enabled) {
       const ext = (e.name.split('.').pop() || '').toLowerCase();
@@ -1059,8 +1296,10 @@ export default function App() {
         items.push({ label: 'Копировать в другую панель', icon: 'copy', key: 'F5', action: () => openTransferDialog('copy') });
         items.push({ label: 'Переместить в другую панель', icon: 'move', key: 'F6', action: () => openTransferDialog('move') });
         items.push({ label: 'Переименовать', icon: 'edit', key: 'F2', action: () => setDialog({ type: 'rename', item: entry }), disabled: tab?.kind === 'arc' });
-        items.push({ label: 'Удалить', icon: 'trash', key: 'F8', danger: true, action: () => setDialog({ type: 'delete', items: selectionOf(activePane) }) });
+        items.push({ label: 'Удалить', icon: 'trash', key: 'F8', danger: true, action: () => askDelete(selectionOf(activePane)) });
         items.push({ sep: true });
+        items.push({ label: 'Копировать в буфер обмена', icon: 'copy', key: 'Ctrl+C', action: () => { void copyFilesToClipboard(selectionOf(activePane)); } });
+        items.push({ label: 'Вставить из буфера обмена', icon: 'download', key: 'Ctrl+V', action: () => { void askPasteSelection(tab.uri, tab.label || tab.uri); } });
         if (entry.archive) items.push({ label: 'Распаковать…', icon: 'archive', action: () => openExtractDialog(entry.uri) });
         items.push({ label: 'Создать архив из выделенного', icon: 'archive', action: () => setDialog({ type: 'archive', items: selectionOf(activePane) }) });
         items.push({ label: 'Открыть терминал в этой папке', icon: 'terminal', action: () => openTerminalHere(entry.isDir ? entry.uri : tab?.uri) });
@@ -1115,6 +1354,142 @@ export default function App() {
     setSettings(next);
   };
 
+  /* ------------------------ экспорт/импорт общих команд ------------------------ */
+  const exportCommonCommands = async () => {
+    try {
+      const st = await api.settings.get();
+      const payload = {
+        type: 'rootpane-common-commands',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        templates: st.templates || [],
+        templateGroupColors: st.templateGroupColors || {}
+      };
+      const p = await api.dialog.saveFile({ title: 'Экспорт общих команд', defaultPath: 'rootpane-commands.json' });
+      if (!p) return;
+      await api.fs.writeText(p, JSON.stringify(payload, null, 2), 'utf-8');
+      toast('ok', `Экспортировано команд: ${(st.templates || []).length}`, p);
+    } catch (e) { toast('error', errText(e), 'Экспорт команд'); }
+  };
+  const importCommonCommands = async () => {
+    try {
+      const p = await api.dialog.openFile({ title: 'Импорт общих команд' });
+      if (!p) return;
+      const rr: any = await api.fs.readText(p, 5 * MB);
+      const txt = typeof rr === 'string' ? rr : (rr && typeof rr.text === 'string' ? rr.text : '');
+      const data = JSON.parse(String(txt || ''));
+      const incoming: any[] = Array.isArray(data) ? data : (Array.isArray(data?.templates) ? data.templates : []);
+      if (!incoming.length) { toast('warn', 'В файле нет общих команд'); return; }
+      const st = await api.settings.get();
+      const cur: any[] = Array.isArray(st.templates) ? st.templates : [];
+      const merged = [...cur];
+      let added = 0, updated = 0;
+      for (const raw of incoming) {
+        if (!raw || typeof raw !== 'object' || !String(raw.command || '').trim()) continue;
+        const cmd = String(raw.command).trim();
+        const item = {
+          id: raw.id || 't_' + uid(),
+          name: String(raw.name || cmd.slice(0, 30)).trim(),
+          command: cmd,
+          autoSend: raw.autoSend !== false,
+          hotkey: raw.hotkey || '',
+          group: raw.group || '',
+          emoji: raw.emoji || ''
+        };
+        const byId = merged.findIndex((t) => t.id === item.id);
+        const byCmd = merged.findIndex((t) => String(t.command || '').trim() === cmd);
+        const idx = byId >= 0 ? byId : byCmd;
+        if (idx >= 0) {
+          if (String(merged[idx].command || '').trim() === cmd && merged[idx].name === item.name && (merged[idx].group || '') === item.group && (merged[idx].hotkey || '') === item.hotkey) continue;
+          merged[idx] = { ...merged[idx], ...item, id: merged[idx].id || item.id };
+          updated++;
+        } else {
+          if (merged.some((t) => t.id === item.id)) item.id = 't_' + uid();
+          merged.push(item); added++;
+        }
+      }
+      const colors = { ...(st.templateGroupColors || {}) };
+      if (data && data.templateGroupColors && typeof data.templateGroupColors === 'object') {
+        for (const [g, c] of Object.entries(data.templateGroupColors)) if (!colors[g] && typeof c === 'string') colors[g] = c;
+      }
+      await patchSettings({ templates: merged, templateGroupColors: colors });
+      toast('ok', `Импортировано: добавлено ${added}, обновлено ${updated}`, 'Общие команды');
+    } catch (e) { toast('error', errText(e), 'Импорт команд'); }
+  };
+
+  const saveButtonHotkey = async (key: string, label: string, spec: string) => {
+    try {
+      const raw: Record<string, string> = { ...(settingsRef.current.keys || {}) };
+      if (spec) raw[key] = spec; else delete raw[key];
+      await patchSettings({ keys: raw });
+      try {
+        const labels = JSON.parse(localStorage.getItem('fzssh.btnLabels') || '{}');
+        if (spec) labels[key] = label; else delete labels[key];
+        localStorage.setItem('fzssh.btnLabels', JSON.stringify(labels));
+      } catch (_) {}
+      setHotkeyEdit(null);
+      toast('ok', spec ? `Горячая клавиша: ${formatSpec(spec)}` : 'Горячая клавиша снята', label);
+    } catch (e) { toast('error', errText(e), 'Горячая клавиша'); }
+  };
+
+  /* Правая кнопка мыши на любой кнопке интерфейса — назначение горячей клавиши */
+  useEffect(() => {
+    const onCtx = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target && typeof target.closest === 'function' ? (target.closest('button') as HTMLElement | null) : null;
+      if (!btn || btn.closest('.ctxmenu')) return;
+      if ((btn as HTMLButtonElement).disabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof (e as any).stopImmediatePropagation === 'function') (e as any).stopImmediatePropagation();
+      const sel = cssPathFor(btn);
+      const key = 'btn:' + sel;
+      const label = String(btn.getAttribute('aria-label') || btn.getAttribute('title') || btn.textContent || 'Кнопка').trim().replace(/\s+/g, ' ').slice(0, 64) || 'Кнопка';
+      const rawKeys = settingsRef.current.keys || {};
+      const curSpec = rawKeys[key] || '';
+      const items: CtxItem[] = [
+        { label: label || 'Кнопка' },
+        { label: curSpec ? `Изменить горячую клавишу (${formatSpec(curSpec)})…` : 'Назначить горячую клавишу…', icon: 'key', action: () => setHotkeyEdit({ key, label, current: curSpec }) }
+      ];
+      if (curSpec) {
+        items.push({ label: 'Сбросить горячую клавишу', icon: 'refresh', action: () => { void saveButtonHotkey(key, label, ''); } });
+      }
+      setCtx({ x: e.clientX, y: e.clientY, items });
+    };
+    window.addEventListener('contextmenu', onCtx, true);
+    return () => window.removeEventListener('contextmenu', onCtx, true);
+  }, []);
+
+  /* Горячие клавиши, назначенные кнопкам через контекстное меню */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || (window as any).__keyCapture) return;
+      const keys = settingsRef.current.keys || {};
+      const custom = Object.keys(keys).filter((k) => k.startsWith('btn:'));
+      if (!custom.length) return;
+      const target = e.target as HTMLElement | null;
+      const typing = !!(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable));
+      for (const k of custom) {
+        const spec = keys[k];
+        if (!spec || !matchSpec(e, spec)) continue;
+        const hasMod = /Ctrl|Alt|Shift|Cmd/i.test(spec) || /^F\d{1,2}$/i.test(spec.trim());
+        if (typing && !hasMod) continue;
+        let el: HTMLElement | null = null;
+        try { el = document.querySelector(k.slice(4)) as HTMLElement | null; } catch (_) { el = null; }
+        if (!el || (el as HTMLButtonElement).disabled) continue;
+        if (dialogRef.current && !el.closest('.modal')) continue;
+        if (overlayRef.current && !el.closest('.modal, .editor-overlay, .viewer-overlay')) continue;
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof (e as any).stopImmediatePropagation === 'function') (e as any).stopImmediatePropagation();
+        el.click();
+        return;
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   const closeTab = (paneId: 'left' | 'right', tabId: string) => {
     setPanes((prev) => {
       if (!prev) return prev;
@@ -1127,20 +1502,36 @@ export default function App() {
     });
   };
 
-  const termOpenRef = useRef(false);
-  termOpenRef.current = termOpen;
-  const toggleTerminal = () => {
-    if (termOpenRef.current) { setTermOpen(false); return; }
-    setTermOpen(true);
-    const tab = tabOf(activePaneRef.current);
-    if (tab?.kind !== 'sftp') return;
-    const sess = sessionsRef.current.find((s) => s.id === tab.sessionId);
-    const conn = settingsRef.current.connections.find((c) => c.id === sess?.connId);
-    if (!conn) return;
-    const existing = terminalsRef.current.find((t) => t.connId === conn.id);
-    if (existing) { setActiveTerm(existing.id); return; }
-    openTerminal(conn, parseUri(tab.uri).path);
+  const ensureTerminalShown = () => {
+    if (resolveViewMode(settingsRef.current) === 'files') patchSettings({ ui: { viewMode: 'both' } });
   };
+  const cycleViewMode = () => {
+    const modes = allowedViewModes(settingsRef.current);
+    const cur = resolveViewMode(settingsRef.current);
+    const idx = modes.indexOf(cur);
+    const next = modes[(idx + 1) % modes.length];
+    patchSettings({ ui: { viewMode: next } });
+    if (next !== 'files') {
+      const t = terminalsRef.current.find((x) => x.alive);
+      if (t && !activeTermRef.current) setActiveTerm(t.id);
+    }
+    // В «Только терминал» фокус уходит в терминал, в «Только файлы» — в файловый менеджер.
+    setTimeout(() => {
+      if (next === 'terminal') {
+        const pane = document.querySelector('.dock-term-pane.active') || document.querySelector('.dock');
+        const ta = pane ? (pane.querySelector('.xterm-helper-textarea') as HTMLElement | null) : null;
+        if (ta) ta.focus();
+        else {
+          const dock = document.querySelector('.dock') as HTMLElement | null;
+          if (dock) { dock.setAttribute('tabindex', '-1'); dock.focus(); }
+        }
+      } else if (next === 'files') {
+        const body = document.querySelector('.pane .list-body') as HTMLElement | null;
+        body?.focus();
+      }
+    }, 90);
+  };
+  const toggleTerminal = () => cycleViewMode();
 
   const swapPanes = () => {
     setPanes((prev) => (prev ? { left: { ...prev.right, id: 'left' }, right: { ...prev.left, id: 'right' } } : prev));
@@ -1148,6 +1539,7 @@ export default function App() {
 
   /* ---------------------------------- keyboard ---------------------------------- */
   const dialogRef = useRef<DialogState>(null);
+  const fileClipboardRef = useRef<{ uris: string[] } | null>(null);
   dialogRef.current = dialog;
   const overlayRef = useRef<any>(null);
   overlayRef.current = editor || viewer;
@@ -1164,6 +1556,8 @@ export default function App() {
       // в терминале не считаем сортировку/фильтр панели на каждое нажатие — это главный тормоз ввода
       if (inTerminal) {
         if (e.key === 'Tab' && !e.shiftKey) return; // обычный Tab — дополнение пути
+        // Ctrl+O (режим вида) должен работать и когда фокус в терминале
+        if (matchSpec(e, keysRef.current.terminal)) { e.preventDefault(); toggleTerminal(); }
         return;
       }
       if (typing) return;
@@ -1172,6 +1566,21 @@ export default function App() {
       const tab = tabOf(paneId);
       if (!tab) return;
       const view = viewOf(paneId);
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyC' || (e.key || '').toLowerCase() === 'c')) {
+        const items = selectionOf(paneId);
+        if (items.length) {
+          e.preventDefault();
+          const label = tab.kind === 'sftp' ? `${tab.connName || 'sftp'}:${parseUri(tab.uri).path}` : tab.uri;
+          void copyFilesToClipboard(items, label);
+          return;
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyV' || (e.key || '').toLowerCase() === 'v')) {
+        e.preventDefault();
+        const label = tab.kind === 'sftp' ? `${tab.connName || 'sftp'}:${parseUri(tab.uri).path}` : tab.uri;
+        void askPasteSelection(tab.uri, label);
+        return;
+      }
       const action = resolveAction(e, keysRef.current);
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -1182,7 +1591,7 @@ export default function App() {
       if (e.key === 'Backspace' && tab.filter) { e.preventDefault(); updateTab(paneId, tab.id, { filter: tab.filter.slice(0, -1) }); return; }
       if (e.key === 'Delete' && !e.shiftKey) {
         e.preventDefault();
-        if (tab.selected.length || (view[tab.cursor] && !view[tab.cursor].synthetic)) setDialog({ type: 'delete', items: selectionOf(paneId) });
+        if (tab.selected.length || (view[tab.cursor] && !view[tab.cursor].synthetic)) askDelete(selectionOf(paneId));
         return;
       }
 
@@ -1209,7 +1618,7 @@ export default function App() {
           case 'move': openTransferDialog('move'); break;
           case 'mkdir': setDialog({ type: 'mkdir' }); break;
           case 'rename': if (cur && !cur.synthetic) setDialog({ type: 'rename', item: cur }); break;
-          case 'delete': if (tab.selected.length || (cur && !cur.synthetic)) setDialog({ type: 'delete', items: selectionOf(paneId) }); break;
+          case 'delete': if (tab.selected.length || (cur && !cur.synthetic)) askDelete(selectionOf(paneId)); break;
           case 'archive': setDialog({ type: 'archive', items: selectionOf(paneId) }); break;
           case 'extract': openExtractDialog(); break;
           case 'bookmark': setDialog({ type: 'bookmark' }); break;
@@ -1227,8 +1636,9 @@ export default function App() {
       if (e.key === 'PageUp') { e.preventDefault(); moveCursor(-18, e.shiftKey); return; }
       if (e.key === 'Home') { e.preventDefault(); setCursor(paneId, 0, { shift: e.shiftKey, keepSelection: !e.shiftKey }); return; }
       if (e.key === 'End') { e.preventDefault(); setCursor(paneId, view.length - 1, { shift: e.shiftKey, keepSelection: !e.shiftKey }); return; }
-      if (e.key === 'Insert' || e.key === ' ') { e.preventDefault(); toggleSelect(paneId); return; }
+      if (e.key === 'Insert' || e.key === ' ') { e.preventDefault(); shiftSelRef.current = null; toggleSelect(paneId); return; }
       if (e.key === 'Escape') {
+        shiftSelRef.current = null;
         if (tab.filter) { updateTab(paneId, tab.id, { filter: '' }); return; }
         if (tab.selected.length) { updateTab(paneId, tab.id, { selected: [], anchor: tab.cursor }); return; }
         return;
@@ -1271,8 +1681,8 @@ export default function App() {
         if (!target) return;
         e.preventDefault();
         e.stopPropagation();
-        setTermOpen(true);
-        setActiveTerm(target.id);
+        ensureTerminalShown();
+        activateTerm(target.id);
         setTimeout(() => { (document.querySelector('.dock-term-pane.active .xterm-helper-textarea') as HTMLElement | null)?.focus(); }, 80);
         return;
       }
@@ -1291,10 +1701,26 @@ export default function App() {
         el?.focus();
       }, 50);
     };
+    // Ctrl+O в терминале перехватываем до xterm, чтобы он не отправлял ^O в оболочку
+    const viewCapture = (e: KeyboardEvent) => {
+      if (e.repeat || dialogRef.current || overlayRef.current) return;
+      const t = e.target as HTMLElement | null;
+      const inTerminal = !!(t && typeof t.closest === 'function' && t.closest('.dock, .xterm'));
+      if (!inTerminal) return;
+      if (!matchSpec(e, keysRef.current.terminal)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      toggleTerminal();
+    };
     // Ctrl+C anywhere with a text selection copies it (native copy stays for inputs/CodeMirror)
     const copyCapture = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.key || '').toLowerCase() !== 'c') return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (!(e.code === 'KeyC' || (e.key || '').toLowerCase() === 'c')) return;
       const t = e.target as HTMLElement | null;
+      // терминал сам управляет выделением xterm: Ctrl+C с выделением копирует и сбрасывает его,
+      // без выделения — отправляет ^C в оболочку.
+      if (t && typeof t.closest === 'function' && t.closest('.dock, .xterm, .term-wrap')) return;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       const sel = window.getSelection()?.toString() || '';
       if (!sel.trim()) return;
@@ -1307,13 +1733,80 @@ export default function App() {
         ta.remove();
       });
     };
+    window.addEventListener('keydown', viewCapture, true);
     window.addEventListener('keydown', copyCapture, true);
     window.addEventListener('keydown', digitCapture, true);
     window.addEventListener('keydown', tabCapture, true);
 
     window.addEventListener('keydown', handler);
-    return () => { window.removeEventListener('keydown', handler); window.removeEventListener('keydown', tabCapture, true); window.removeEventListener('keydown', digitCapture, true); window.removeEventListener('keydown', copyCapture, true); };
+    return () => { window.removeEventListener('keydown', handler); window.removeEventListener('keydown', tabCapture, true); window.removeEventListener('keydown', digitCapture, true); window.removeEventListener('keydown', copyCapture, true); window.removeEventListener('keydown', viewCapture, true); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Ctrl+V с файлами из буфера в терминале: открываем модальное подтверждение вставки в cwd терминала
+  useEffect(() => {
+    const onPasteFiles = async (ev: any) => {
+      const d = ev && ev.detail;
+      if (!d || !Array.isArray(d.files) || !d.files.length) return;
+      if (d.kind === 'ssh' && d.connection) {
+        try {
+          const sid = await ensureSession(d.connection.id);
+          const savedSftp = sessionsRef.current.find((x: any) => x.id === sid);
+          const termSess = terminalsRef.current.find((t) => t.id === d.sessionId);
+          const home = savedSftp?.home || termSess?.homePath || d.homePath || '/';
+          let cwd = String(d.cwd || '');
+          if (!cwd || cwd === '~') cwd = home;
+          else if (cwd.startsWith('~/')) cwd = home.replace(/\/$/, '') + cwd.slice(1);
+          if (!cwd.startsWith('/')) cwd = '/' + cwd;
+          setDialog({ type: 'pasteFiles', files: d.files, destUri: `sftp://${sid}${cwd}`, destLabel: `${d.connection.user || ''}@${d.connection.host}:${cwd}` });
+        } catch (e) {
+          toast('error', errText(e), 'SFTP для вставки');
+        }
+        return;
+      }
+      let cwd = String(d.cwd || d.label || '');
+      if (!cwd) { try { const inf = await api.app.info(); cwd = inf.special.home; } catch (_) {} }
+      if (cwd) setDialog({ type: 'pasteFiles', files: d.files, destUri: cwd, destLabel: cwd });
+    };
+    window.addEventListener('rp-paste-files', onPasteFiles as any);
+    return () => window.removeEventListener('rp-paste-files', onPasteFiles as any);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Возврат фокуса после Alt+Tab / переключения окна: WebView2 может оставить activeElement = body
+  useEffect(() => {
+    let last: HTMLElement | null = null;
+    const remember = () => {
+      const a = document.activeElement as HTMLElement | null;
+      if (a && a !== document.body && a !== document.documentElement) last = a;
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t !== document.body) last = t;
+    };
+    const onWinFocus = () => {
+      setTimeout(() => {
+        const a = document.activeElement as HTMLElement | null;
+        if (a && a !== document.body && a !== document.documentElement && document.contains(a)) return;
+        const target = (last && document.contains(last))
+          ? last
+          : (document.querySelector('.dock-term-pane.active .xterm-helper-textarea, .pane .list-body') as HTMLElement | null);
+        if (target && typeof target.focus === 'function') {
+          try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
+        }
+      }, 30);
+    };
+    window.addEventListener('focusin', onFocusIn, true);
+    window.addEventListener('blur', remember, true);
+    window.addEventListener('focus', onWinFocus);
+    const onVis = () => { if (!document.hidden) onWinFocus(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focusin', onFocusIn, true);
+      window.removeEventListener('blur', remember, true);
+      window.removeEventListener('focus', onWinFocus);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   /* ---------------------------------- layout ---------------------------------- */
@@ -1352,6 +1845,15 @@ export default function App() {
 
   const activeTab = tabOf(activePane);
   const single = settings.ui.layout === 'single';
+  const viewModes = allowedViewModes(settings);
+  const viewMode = resolveViewMode(settings);
+  const filesHidden = viewMode === 'terminal';
+  const termOpen = viewMode !== 'files';
+  const viewModeMeta: Record<ViewMode, { icon: string; title: string }> = {
+    both: { icon: 'layout-both', title: 'Файлы + терминал' },
+    terminal: { icon: 'terminal', title: 'Только терминал' },
+    files: { icon: 'layout-dual', title: 'Только файлы' }
+  };
   const places = [
     { name: 'Домашняя папка', uri: info.special.home, icon: 'home' },
     { name: 'Рабочий стол', uri: info.special.desktop, icon: 'drive' },
@@ -1419,9 +1921,14 @@ export default function App() {
   const moveTabToOther = (paneId: 'left' | 'right', tabId: string) => moveTabToPane(paneId, tabId, paneId === 'left' ? 'right' : 'left');
 
   const openTerminalInFiles = async (sess: TerminalSession) => {
+    if (resolveViewMode(settingsRef.current) === 'terminal') patchSettings({ ui: { viewMode: 'both' } });
+    const focusPaneSoon = () => setTimeout(() => {
+      const body = document.querySelector('.pane .list-body') as HTMLElement | null;
+      body?.focus();
+    }, 180);
     if (sess.kind === 'local') {
       const p = sess.cwd || info?.special?.home;
-      if (p) navigate(activePaneRef.current, p, { newTab: true });
+      if (p) { navigate(activePaneRef.current, p, { newTab: true }); focusPaneSoon(); }
       return;
     }
     const conn = settingsRef.current.connections.find((c) => c.id === sess.connId);
@@ -1431,6 +1938,7 @@ export default function App() {
       const saved = sessionsRef.current.find((x) => x.id === id);
       const cwd = sess.cwd && sess.cwd.startsWith('/') ? sess.cwd : (saved?.home || conn.defaultPath || '/');
       navigate(activePaneRef.current, `sftp://${id}${cwd}`, { newTab: true });
+      focusPaneSoon();
     } catch (e) {
       toast('error', errText(e), 'SFTP: ошибка подключения');
     }
@@ -1501,7 +2009,7 @@ export default function App() {
       />
 
       <div className="workspace">
-        {settings.ui.showSidebar && !filesHidden && (
+        {settings.ui.showSidebar && (
           <Sidebar
             settings={sidebarSettings}
             drives={drives}
@@ -1516,6 +2024,10 @@ export default function App() {
             onAddBookmark={() => setDialog({ type: 'bookmark' })}
             onOpenConnection={(c) => openSftp(c)}
             onOpenTerminal={(c) => openTerminal(c)}
+            onOpenFavoriteFiles={(c, f) => { void openSftp(c, undefined, f.path); }}
+            onOpenFavoriteTerminal={(c, f) => { void openTerminal(c, f.path); }}
+            onAddFavorite={openAddFavorite}
+            onRemoveFavorite={(c, f) => { void removeConnectionFavorite(c, f); }}
             onEditConnection={(c) => setDialog({ type: 'conn', initial: c })}
             onNewConnection={() => setDialog({ type: 'conn' })}
             onCloseSession={closeSession}
@@ -1543,31 +2055,39 @@ export default function App() {
 
         <div className={'main-col' + (filesHidden ? ' files-hidden' : '')}>
           <div className="toolbar">
-            <button className="fkey" onClick={() => { const it = selectionOf(activePane)[0]; if (it && !it.isDir) openViewer(it); }} title="Просмотр"><kbd>F3</kbd>Просмотр</button>
-            <button className="fkey" onClick={() => { const it = selectionOf(activePane)[0]; if (it) openEditor(it); }} title="Редактор"><kbd>F4</kbd>Правка</button>
-            <button className="fkey" onClick={() => openTransferDialog('copy')} title="Копировать в другую панель"><kbd>F5</kbd>Копировать</button>
-            <button className="fkey" onClick={() => openTransferDialog('move')} title="Переместить"><kbd>F6</kbd>Переместить</button>
-            <button className="fkey" onClick={() => setDialog({ type: 'mkdir' })} title="Новая папка"><kbd>F7</kbd>Папка</button>
-            <button className="fkey" onClick={() => { const items = selectionOf(activePane); if (items.length) setDialog({ type: 'delete', items }); }} title="Удалить"><kbd>F8</kbd>Удалить</button>
+            <button data-hotkey="toolbar.view" className="fkey" onClick={() => { const it = selectionOf(activePane)[0]; if (it && !it.isDir) openViewer(it); }} title="Просмотр"><kbd>F3</kbd>Просмотр</button>
+            <button data-hotkey="toolbar.edit" className="fkey" onClick={() => { const it = selectionOf(activePane)[0]; if (it) openEditor(it); }} title="Редактор"><kbd>F4</kbd>Правка</button>
+            <button data-hotkey="toolbar.copy" className="fkey" onClick={() => openTransferDialog('copy')} title="Копировать в другую панель"><kbd>F5</kbd>Копировать</button>
+            <button data-hotkey="toolbar.move" className="fkey" onClick={() => openTransferDialog('move')} title="Переместить"><kbd>F6</kbd>Переместить</button>
+            <button data-hotkey="toolbar.mkdir" className="fkey" onClick={() => setDialog({ type: 'mkdir' })} title="Новая папка"><kbd>F7</kbd>Папка</button>
+            <button data-hotkey="toolbar.delete" className="fkey" onClick={() => askDelete(selectionOf(activePane))} title="Удалить"><kbd>F8</kbd>Удалить</button>
             <span className="sep" />
-            <button className="fkey" onClick={() => openExtractDialog()} title="Распаковать"><Icon name="archive" size={14} />Архив</button>
-            <button className="fkey" onClick={() => openTerminal(settings.connections.find((c) => c.id === sessions.find((s) => s.id === activeTab?.sessionId)?.connId) || settings.connections[0])} title="SSH-терминал (Ctrl+O)">
+            <button data-hotkey="toolbar.extract" className="fkey" onClick={() => openExtractDialog()} title="Распаковать"><Icon name="archive" size={14} />Архив</button>
+            <button data-hotkey="toolbar.ssh" className="fkey" onClick={sshToolbarClick} data-tip-name="SSH" data-tip-desc="Дублировать текущее подключение и каталог или выбрать новое подключение" title="SSH-терминал">
               <Icon name="terminal" size={14} />SSH
             </button>
-            <button className="fkey" onClick={() => openLocalTerminal()} title={'Локальный терминал: ' + (info?.supports?.shellName || 'системный')}>
+            <button data-hotkey="toolbar.localterm" className="fkey" onClick={() => openLocalTerminal()} title={'Локальный терминал: ' + (info?.supports?.shellName || 'системный')}>
               <Icon name="terminal" size={14} />{info?.supports?.shellName || 'Терминал'}
             </button>
             <span className="grow" />
             {selCount > 0 && <span className="badge accent">{selCount} выбрано</span>}
-            <button className={'icon-btn' + (filesHidden ? ' active' : '')} title={filesHidden ? 'Показать проводник' : 'Только терминал (скрыть проводник)'} onClick={() => { setFilesHidden((v) => !v); if (!filesHidden && !termOpen) setTermOpen(true); }}><Icon name="terminal" size={15} /></button>
-            <button className={'icon-btn' + (single ? ' active' : '')} title={single ? 'Показать вторую панель (Ctrl+Shift+L)' : 'Одна панель на всю ширину (Ctrl+Shift+L)'} onClick={() => patchSettings({ ui: { layout: single ? 'dual' : 'single' } })}>
+            <button
+              data-hotkey="view.mode"
+              className={'icon-btn view-mode-btn' + (viewMode !== 'both' ? ' active' : '')}
+              title={`Вид: ${viewModeMeta[viewMode].title}. Следующий режим — Ctrl+O`}
+              aria-label={`Режим вида: ${viewModeMeta[viewMode].title}`}
+              onClick={cycleViewMode}
+            >
+              <Icon name={viewModeMeta[viewMode].icon} size={15} />
+              <span className="vm-dots">{[...ALL_VIEW_MODES].map((m) => <i key={m} className={viewModes.includes(m) ? (m === viewMode ? 'on' : '') : 'off'} />)}</span>
+            </button>
+            <button data-hotkey="pane.single" className={'icon-btn' + (single ? ' active' : '')} title={single ? 'Показать вторую панель (Ctrl+Shift+L)' : 'Одна панель на всю ширину (Ctrl+Shift+L)'} onClick={() => patchSettings({ ui: { layout: single ? 'dual' : 'single' } })}>
               <Icon name={single ? 'layout-dual' : 'layout-single'} size={15} />
             </button>
-            <button className="icon-btn" title="Обмен панелями (Ctrl+U)" onClick={swapPanes}><Icon name="move" size={15} /></button>
-            <button className={'icon-btn' + (settings.ui.showHidden ? ' active' : '')} title="Скрытые файлы (Ctrl+H)" onClick={() => patchSettings({ ui: { showHidden: !settings.ui.showHidden } })}><Icon name="eye" size={15} /></button>
-            <button className="icon-btn" title="Обновить (Ctrl+R)" onClick={() => refreshBoth()}><Icon name="refresh" size={15} /></button>
-            <button className="icon-btn" title="Поиск (Alt+F7)" onClick={() => setDialog({ type: 'search' })}><Icon name="search" size={15} /></button>
-            <button className={'icon-btn' + (termOpen ? ' active' : '')} title="Терминал (Ctrl+O)" onClick={toggleTerminal}><Icon name="terminal" size={15} /></button>
+            <button data-hotkey="pane.swap" className="icon-btn" title="Обмен панелями (Ctrl+U)" onClick={swapPanes}><Icon name="swap-horizontal" size={15} /></button>
+            <button data-hotkey="files.hidden" className={'icon-btn' + (settings.ui.showHidden ? ' active' : '')} title="Скрытые файлы (Ctrl+H)" onClick={() => patchSettings({ ui: { showHidden: !settings.ui.showHidden } })}><Icon name="eye" size={15} /></button>
+            <button data-hotkey="files.refresh" className="icon-btn" title="Обновить (Ctrl+R)" onClick={() => refreshBoth()}><Icon name="refresh" size={15} /></button>
+            <button data-hotkey="files.search" className="icon-btn" title="Поиск (Alt+F7)" onClick={() => setDialog({ type: 'search' })}><Icon name="search" size={15} /></button>
             <button className="icon-btn" title="Горячие клавиши (F1)" onClick={() => setDialog({ type: 'help' })}><Icon name="book" size={15} /></button>
           </div>
 
@@ -1623,7 +2143,7 @@ export default function App() {
             <TerminalDock
               sessions={terminals}
               activeId={activeTerm}
-              onActivate={setActiveTerm}
+              onActivate={activateTerm}
               onClose={closeTerminal}
               onNew={(c) => openTerminal(c)}
               onNewLocal={openLocalTerminal}
@@ -1645,7 +2165,7 @@ export default function App() {
               onCwd={(id, p) => setTerminals((ts) => ts.map((t) => (t.id === id && t.cwd !== p ? { ...t, cwd: p } : t)))}
               quickOpen={!!(settings.ui as any).quickPanelOpen}
               onToggleQuick={() => patchSettings({ ui: { quickPanelOpen: !(settings.ui as any).quickPanelOpen } })}
-              onCollapse={() => setTermOpen(false)}
+              onCollapse={() => patchSettings({ ui: { viewMode: 'files' } })}
               onDuplicate={(sess) => { if (sess.kind === 'local') void openLocalTerminal(sess.cwd); else if (sess.connection) void openTerminal(sess.connection, sess.cwd); }}
               onReconnect={(sess) => { closeTerminal(sess.id); if (sess.kind === 'local') void openLocalTerminal(sess.cwd); else if (sess.connection) void openTerminal(sess.connection, sess.cwd); }}
             />
@@ -1707,35 +2227,39 @@ export default function App() {
       )}
       {dialog?.type === 'conflicts' && (() => {
         const pending = dialog.pending;
-        const choose = (policy: string) => {
-          if (rememberConflict) sessionPolicyRef.current = policy;
-          runTransfer(pending.mode, pending.items, pending.destUri, policy, pending.newName);
-        };
         return (
-          <Modal title="Конфликты имён" icon="warning" onClose={() => setDialog(null)}
-            footer={
-              <>
-                <button className="btn" onClick={() => setDialog(null)}>Отмена</button>
-                <button className="btn" onClick={() => choose('skip')}>Пропустить</button>
-                <button className="btn" onClick={() => choose('rename')}>Переименовать</button>
-                <button className="btn primary" onClick={() => choose('overwrite')}>Перезаписать</button>
-              </>
-            }>
-            <div>Некоторые файлы уже существуют в папке назначения. Выберите действие для всех конфликтов.</div>
-            <label className="checkbox" style={{ marginTop: 10 }}>
-              <input type="checkbox" checked={rememberConflict} onChange={(e) => setRememberConflict(e.target.checked)} />
-              Не спрашивать в рамках текущей сессии (применять выбранное действие)
-            </label>
-          </Modal>
+          <ConflictDialog
+            mode={pending.mode}
+            onClose={() => setDialog(null)}
+            onApply={(policy, remember) => {
+              if (remember) sessionPolicyRef.current = policy;
+              void runTransfer(pending.mode, pending.items, pending.destUri, policy, pending.newName);
+            }}
+          />
         );
       })()}
       {dialog?.type === 'mkdir' && <MkdirDialog onClose={() => setDialog(null)} onConfirm={mkdir} />}
       {dialog?.type === 'newfile' && <NewFileDialog onClose={() => setDialog(null)} onConfirm={newFile} />}
       {dialog?.type === 'rename' && <RenameDialog current={dialog.item.name} onClose={() => setDialog(null)} onConfirm={(n) => rename(dialog.item, n)} />}
-      {dialog?.type === 'delete' && <DeleteDialog items={dialog.items} useTrash={settings.ui.useTrash} onClose={() => setDialog(null)} onConfirm={(trash) => doDelete(dialog.items, trash)} />}
+      {dialog?.type === 'delete' && <DeleteDialog items={dialog.items} useTrash={settings.ui.useTrash} onClose={() => setDialog(null)} onConfirm={(trash, remember) => doDelete(dialog.items, trash, !!remember)} />}
       {dialog?.type === 'archive' && <ArchiveDialog items={dialog.items} targetDir={tabOf(activePane)?.uri || ''} onClose={() => setDialog(null)} onConfirm={(o) => doArchive(dialog.items, o.name, o.format, o.password, o.level)} />}
       {dialog?.type === 'extract' && (
         <ExtractDialog archiveUri={dialog.archiveUri} entries={dialog.entries} defaultDest={extractTarget()} onClose={() => setDialog(null)} onConfirm={(dest, pwd) => doExtract(dialog.archiveUri, dialog.entries, dest, pwd)} />
+      )}
+      {dialog?.type === 'arcpass' && (
+        <ArchivePasswordDialog
+          name={dialog.name}
+          onClose={() => setDialog(null)}
+          onSubmit={async (pwd) => {
+            const err = await unlockArchive(dialog.archiveUri, pwd);
+            if (err) return err;
+            const paneId = dialog.paneId;
+            const arUri = dialog.archiveUri;
+            setDialog(null);
+            navigate(paneId, arcRoot(arUri));
+            return null;
+          }}
+        />
       )}
       {dialog?.type === 'group' && (
         <GroupDialog
@@ -1765,7 +2289,7 @@ export default function App() {
       {dialog?.type === 'templateEdit' && (
         <TemplateEditDialog
           template={dialog.template}
-          groups={[...new Set([...(settings.templates || []), ...(settings.localTemplates || [])].map((t: any) => t.group).filter(Boolean))]}
+          groups={allTemplateGroups(settings, [dialog.template?.group || ''])}
           onClose={() => setDialog(null)}
           onSave={async (t: any) => {
             await api.template.save(t, t.scope === 'local' ? 'local' : (t.scope === 'profile' && t.connectionId ? { connectionId: t.connectionId } : null));
@@ -1778,6 +2302,14 @@ export default function App() {
       {dialog?.type === 'perm' && (
         <PermDialog kind={dialog.kind} items={dialog.items} onClose={() => setDialog(null)} onConfirm={(v, r) => doPerm(dialog.kind, dialog.items, v, r)} />
       )}
+      {dialog?.type === 'pasteFiles' && (
+        <PasteFilesDialog
+          files={dialog.files}
+          destLabel={dialog.destLabel}
+          onClose={() => setDialog(null)}
+          onConfirm={(policy) => doPasteFiles(dialog.files, dialog.destUri, dialog.destLabel, policy)}
+        />
+      )}
       {dialog?.type === 'network' && <NetworkDialog onClose={() => setDialog(null)} onChanged={refreshDrives} />}
       {dialog?.type === 'netauth' && (
         <NetAuthDialog drive={dialog.drive} onClose={() => setDialog(null)} onDone={() => { setDialog(null); refreshDrives(); toast('ok', 'Сетевой диск переподключён'); }} />
@@ -1786,6 +2318,7 @@ export default function App() {
         <ConnectionDialog
           initial={dialog.initial}
           groups={settings.connectionGroups || []}
+          templateGroups={allTemplateGroups(settings)}
           onSave={async (c) => { await saveConnection(c); }}
           onDelete={(id) => { api.conn.remove(id).then(async () => setSettings(await api.settings.get())); }}
           onOpenSftp={(c) => openSftp(c)}
@@ -1816,6 +2349,8 @@ export default function App() {
           }}
           onExport={async () => { const r = await api.settings.exportBundle(); if (r) toast('ok', 'Экспортировано: ' + r.path); }}
           onImport={async () => { const st = await api.settings.importBundle(); if (st) { setSettings(st); toast('ok', 'Настройки импортированы'); } }}
+          onExportCommands={exportCommonCommands}
+          onImportCommands={importCommonCommands}
           onManageConnections={() => setDialog({ type: 'connections' })}
           onShowHelp={() => setDialog({ type: 'help' })}
           onClose={() => setDialog(null)}
@@ -1851,13 +2386,50 @@ export default function App() {
         />
       )}
 
+      {dialog?.type === 'favorite' && (() => {
+        const conn = settings.connections.find((c) => c.id === dialog.connectionId);
+        if (!conn) return null;
+        return (
+          <FavoritePathDialog
+            connection={conn}
+            initialPath={dialog.initialPath}
+            initialName={dialog.initialName}
+            onSave={(name, path) => void saveConnectionFavorite(name, path)}
+            onClose={() => setDialog(null)}
+          />
+        );
+      })()}
+      {dialog?.type === 'sshChooser' && (
+        <SshChooserDialog
+          connections={settings.connections}
+          shellName={info?.supports?.shellName || 'Терминал'}
+          onPick={(c) => { setDialog(null); void openTerminal(c); }}
+          onNewProfile={() => setDialog({ type: 'conn' })}
+          onLocal={() => { setDialog(null); void openLocalTerminal(); }}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={ctx.items} onClose={() => setCtx(null)} />}
+      {hotkeyEdit && (
+        <ButtonHotkeyDialog
+          label={hotkeyEdit.label}
+          current={hotkeyEdit.current}
+          onClose={() => setHotkeyEdit(null)}
+          onSave={(spec) => { void saveButtonHotkey(hotkeyEdit.key, hotkeyEdit.label, spec); }}
+          onClear={() => { void saveButtonHotkey(hotkeyEdit.key, hotkeyEdit.label, ''); }}
+        />
+      )}
       {progress && (
         <ProgressOverlay title={progress.title} name={progress.name} bytes={progress.bytes} totalBytes={progress.totalBytes} files={progress.files} filesTotal={progress.filesTotal} onCancel={() => api.fs.cancel(progress.opId)} />
       )}
       {busy && (
         <div className="overlay-progress" style={{ width: 380 }}>
-          <div className="row1"><div className="spinner" /><span className="nm">{busy}</span></div>
+          <div className="row1">
+            <div className="spinner" /><span className="nm">{busy}</span>
+            {busyCancel && (
+              <button className="btn sm" onClick={() => api.ssh.cancelConnect().catch(() => {})}>Отмена</button>
+            )}
+          </div>
         </div>
       )}
       {updateInfo && (
@@ -1911,6 +2483,7 @@ export default function App() {
         </Modal>
       )}
       {focusFlash && <div className="focus-flash">{focusFlash}</div>}
+      <TooltipLayer settings={settings} />
       <Toasts toasts={toasts} onClose={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     </div>
   );
@@ -1967,6 +2540,39 @@ function ConnectionListDialog({ settings, onEdit, onNew, onImport, onClose }: { 
             <span className="badge">{c.auth === 'key' ? 'ключ' : c.auth === 'agent' ? 'агент' : 'пароль'}</span>
           </div>
         ))}
+      </div>
+    </Modal>
+  );
+}
+
+function ButtonHotkeyDialog({ label, current, onSave, onClear, onClose }: {
+  label: string;
+  current: string;
+  onSave: (spec: string) => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  const [spec, setSpec] = useState(current || '');
+  return (
+    <Modal
+      title="Горячая клавиша кнопки"
+      icon="key"
+      width={520}
+      onClose={onClose}
+      footer={<>
+        {spec && <button className="btn ghost" style={{ marginRight: 'auto' }} onClick={onClear}><Icon name="trash" size={13} />Сбросить</button>}
+        <button className="btn" onClick={onClose}>Отмена</button>
+        <button className="btn primary" onClick={() => onSave(spec)} disabled={!spec}><Icon name="save" size={13} />Сохранить</button>
+      </>}
+    >
+      <div className="field-hint" style={{ marginBottom: 10 }}>
+        Нажмите нужное сочетание клавиш для кнопки <b>{label}</b>. Delete/Backspace — очистить, Esc — отменить захват.
+      </div>
+      <Field label="Сочетание клавиш">
+        <HotkeyInput value={spec} onChange={setSpec} autoFocus />
+      </Field>
+      <div className="field-hint" style={{ marginTop: 8 }}>
+        Кнопку можно активировать правым кликом в любой момент. Если сочетание уже занято обычной командой, сначала сработает привязка кнопки.
       </div>
     </Modal>
   );

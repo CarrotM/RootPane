@@ -25,7 +25,9 @@ const DEFAULTS = {
     layout: 'dual',
     restoreTabs: false,
     quickPanelOpen: true,
-    sidebarWidth: 236
+    sidebarWidth: 236,
+    viewMode: 'both',
+    viewModes: ['both', 'terminal', 'files']
   },
   editor: { fontSize: 13, wordWrap: true, tabSize: 4, autoSave: false, maxSizeMb: 12 },
   terminal: { fontSize: 13, fontFamily: 'Cascadia Mono, Consolas, monospace', cursorBlink: true, restore: true, sessions: [] },

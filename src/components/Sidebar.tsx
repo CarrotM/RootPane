@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from '../lib/icons';
-import { Bookmark, Connection, Settings } from '../types';
+import { Bookmark, Connection, ConnectionFavorite, Settings } from '../types';
 import { fmtSize } from '../lib/format';
 
 type Session = { id: string; label: string; host: string };
@@ -18,6 +18,10 @@ export function Sidebar({
   onAddBookmark,
   onOpenConnection,
   onOpenTerminal,
+  onOpenFavoriteFiles,
+  onOpenFavoriteTerminal,
+  onAddFavorite,
+  onRemoveFavorite,
   onEditConnection,
   onNewConnection,
   onCloseSession,
@@ -54,6 +58,10 @@ export function Sidebar({
   onAddBookmark: () => void;
   onOpenConnection: (c: Connection) => void;
   onOpenTerminal: (c: Connection) => void;
+  onOpenFavoriteFiles: (c: Connection, f: ConnectionFavorite) => void;
+  onOpenFavoriteTerminal: (c: Connection, f: ConnectionFavorite) => void;
+  onAddFavorite: (c: Connection) => void;
+  onRemoveFavorite: (c: Connection, f: ConnectionFavorite) => void;
   onEditConnection: (c: Connection) => void;
   onNewConnection: () => void;
   onCloseSession: (id: string) => void;
@@ -83,6 +91,14 @@ export function Sidebar({
   const sec = (id: string) => sections.has(id);
   const [sideTab, setSideTab] = useState<'fav' | 'places'>('fav');
   const [netOpen, setNetOpen] = useState(true);
+  const [favCollapsed, setFavCollapsed] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem('rp.favCollapsed') || '{}') || {}; } catch (_) { return {}; }
+  });
+  const toggleFavGroup = (id: string) => setFavCollapsed((prev) => {
+    const next = { ...prev, [id]: !prev[id] };
+    try { localStorage.setItem('rp.favCollapsed', JSON.stringify(next)); } catch (_) {}
+    return next;
+  });
   const [syncOpen, setSyncOpen] = useState(true);
   const places = (settings as any).__places || [];
   const netDrives = drives.filter((d) => d.unc);
@@ -138,29 +154,31 @@ export function Sidebar({
           >
             <Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={11} />
             {(g as any).emoji ? <span className="grp-emoji">{(g as any).emoji}</span> : <span className="grp-dot" style={{ background: g.color || 'var(--muted-2)' }} />}
-            <span style={{ color: g.color || undefined }}>{g.name}</span>
+            <span className="grp-name" style={{ color: g.color || undefined }}>{g.name}</span>
             <span className="cnt">{items.length}</span>
-            <button
-              className="icon-btn sm grp-edit"
-              title="Создать подгруппу"
-              onClick={(e) => { e.stopPropagation(); onCreateSubgroup(g.id, scope); }}
-            >
-              <Icon name="plus" size={11} />
-            </button>
-            <button
-              className="icon-btn sm grp-edit"
-              title="Изменить группу (название, цвет, родитель)"
-              onClick={(e) => { e.stopPropagation(); onEditGroup(g, scope); }}
-            >
-              <Icon name="edit" size={11} />
-            </button>
-            <button
-              className="icon-btn sm grp-del"
-              title="Удалить группу (элементы останутся, но без группы)"
-              onClick={(e) => { e.stopPropagation(); onDeleteGroup(g.id, scope); }}
-            >
-              <Icon name="x" size={11} />
-            </button>
+            <span className="grp-acts side-toolbar">
+              <button
+                className="icon-btn sm grp-edit"
+                title="Создать подгруппу"
+                onClick={(e) => { e.stopPropagation(); onCreateSubgroup(g.id, scope); }}
+              >
+                <Icon name="plus" size={11} />
+              </button>
+              <button
+                className="icon-btn sm grp-edit"
+                title="Изменить группу (название, цвет, родитель)"
+                onClick={(e) => { e.stopPropagation(); onEditGroup(g, scope); }}
+              >
+                <Icon name="edit" size={11} />
+              </button>
+              <button
+                className="icon-btn sm grp-del"
+                title="Удалить группу (элементы останутся, но без группы)"
+                onClick={(e) => { e.stopPropagation(); onDeleteGroup(g.id, scope); }}
+              >
+                <Icon name="x" size={11} />
+              </button>
+            </span>
           </div>
           {!isCollapsed && items.map((x, i) => renderOne(x, i, g.color))}
           {!isCollapsed && kids.map((kid) => renderGroup(kid, depth + 1))}
@@ -180,7 +198,7 @@ export function Sidebar({
     const startX = e.clientX;
     const startW = width || 236;
     const move = (ev: PointerEvent) => {
-      const w = Math.max(170, Math.min(520, startW + ev.clientX - startX));
+      const w = Math.max(140, Math.min(520, startW + ev.clientX - startX));
       onResize?.(w);
     };
     const up = () => {
@@ -196,8 +214,8 @@ export function Sidebar({
       <div className="sidebar-resizer" onPointerDown={startResize} title="Потяните, чтобы изменить ширину" />
       <div className="sidebar-scroll">
         <div className="side-tabs">
-          <button className={sideTab === 'fav' ? 'active' : ''} onClick={() => setSideTab('fav')}><Icon name="star" size={12} />Избранное</button>
-          <button className={sideTab === 'places' ? 'active' : ''} onClick={() => setSideTab('places')}><Icon name="home" size={12} />Места</button>
+          <button className={sideTab === 'fav' ? 'active' : ''} onClick={() => setSideTab('fav')} title="Избранное"><Icon name="star" size={12} /><span className="tab-lbl">Избранное</span></button>
+          <button className={sideTab === 'places' ? 'active' : ''} onClick={() => setSideTab('places')} title="Места"><Icon name="home" size={12} /><span className="tab-lbl">Места</span></button>
         </div>
         {sideTab === 'places' && <div className="side-section">
           <div className="side-title"><span>Места</span></div>
@@ -211,9 +229,11 @@ export function Sidebar({
 
         {sideTab === 'fav' && <div className="side-section">
           <div className="side-title">
-            <span>Избранное</span><span className="grow" />
-            <button className="icon-btn sm" title="Новая группа избранного" onClick={() => onCreateGroup('bm')}><Icon name="group" size={13} /></button>
-            <button className="icon-btn sm" title="Добавить текущую папку в избранное (Ctrl+D)" onClick={onAddBookmark}><Icon name="plus" size={13} /></button>
+            <span>Избранное</span>
+            <span className="side-toolbar">
+              <button className="icon-btn sm" title="Новая группа избранного" onClick={() => onCreateGroup('bm')}><Icon name="group" size={13} /></button>
+              <button className="icon-btn sm" title="Добавить текущую папку в избранное (Ctrl+D)" onClick={onAddBookmark}><Icon name="plus" size={13} /></button>
+            </span>
           </div>
           {bookmarks.length === 0 && <div className="side-empty">Добавьте текущую папку в избранное кнопкой «+».</div>}
           {groupSections(bookmarks, (b, _i, groupColor) => (
@@ -238,7 +258,7 @@ export function Sidebar({
               <span className="ico" style={(b.color || groupColor) ? { color: b.color || groupColor } : undefined}><Icon name={b.kind === 'group' ? 'group' : b.kind === 'sftp' ? 'ssh' : 'star'} size={14} /></span>
               <span className="lbl" style={(b.color || groupColor) ? { color: b.color || groupColor } : undefined}>{(b as any).emoji ? (b as any).emoji + ' ' : ''}{b.name}</span>
               {b.kind === 'group' && <span className="badge">2</span>}
-              <span className="side-actions">
+              <span className="side-toolbar">
                 <button className="icon-btn sm" title="Переименовать" onClick={(e) => { e.stopPropagation(); onEditBookmark(b); }}><Icon name="edit" size={11} /></button>
                 <button className="icon-btn sm" title="Удалить закладку" onClick={(e) => { e.stopPropagation(); onRemoveBookmark(b.id); }}><Icon name="x" size={12} /></button>
               </span>
@@ -248,59 +268,101 @@ export function Sidebar({
 
         <div className="side-section">
           <div className="side-title">
-            <span>SSH / SFTP</span><span className="grow" />
-            <button className="icon-btn sm" title={sec('ssh') ? 'Развернуть SSH/SFTP' : 'Свернуть SSH/SFTP'} onClick={() => onToggleSection?.('ssh')}>
-              <Icon name={sec('ssh') ? 'chevron-right' : 'chevron-down'} size={12} />
-            </button>
-            <button className="icon-btn sm" title="Новая группа SSH/SFTP" onClick={() => onCreateGroup('conn')}><Icon name="group" size={13} /></button>
-            <button className="icon-btn sm" title="Новый профиль подключения" onClick={onNewConnection}><Icon name="plus" size={13} /></button>
+            <span>SSH / SFTP</span>
+            <span className="side-toolbar">
+              <button className="icon-btn sm" title={sec('ssh') ? 'Развернуть SSH/SFTP' : 'Свернуть SSH/SFTP'} onClick={() => onToggleSection?.('ssh')}>
+                <Icon name={sec('ssh') ? 'chevron-right' : 'chevron-down'} size={12} />
+              </button>
+              <button className="icon-btn sm" title="Новая группа SSH/SFTP" onClick={() => onCreateGroup('conn')}><Icon name="group" size={13} /></button>
+              <button className="icon-btn sm" title="Новый профиль подключения" onClick={onNewConnection}><Icon name="plus" size={13} /></button>
+            </span>
           </div>
           {!sec('ssh') && <>
           {settings.connections.length === 0 && <div className="side-empty">Добавьте профиль или импортируйте из ~/.ssh/config в настройках.</div>}
-          {groupSections(settings.connections, (c, _i, groupColor) => (
-            <div
-              key={c.id}
-              className="side-item"
-              draggable
-              onDragStart={(e) => { e.dataTransfer.setData('text/rp-conn', c.id); e.dataTransfer.effectAllowed = 'move'; }}
-              onDragOver={(e) => { if (e.dataTransfer.types.includes('text/rp-conn')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
-              onDrop={(e) => {
-                const from = e.dataTransfer.getData('text/rp-conn');
-                if (!from || from === c.id) return;
-                e.preventDefault();
-                const ids = settings.connections.map((x) => x.id).filter((id) => id !== from);
-                const at = ids.indexOf(c.id);
-                ids.splice(at < 0 ? ids.length : at, 0, from);
-                onReorderConnections(ids);
-              }}
-              onClick={() => onOpenConnection(c)}
-              title={`${c.user}@${c.host}:${c.port} — перетащите, чтобы изменить порядок`}
-            >
-              <span className="ico" style={(c.color || groupColor) ? { color: c.color || groupColor } : undefined}><Icon name="server" size={15} /></span>
-              <span className="lbl" style={(c.color || groupColor) ? { color: c.color || groupColor } : undefined}>{c.name || c.host}</span>
-              <span className="side-actions">
-                <button className="icon-btn sm" title="Открыть терминал" onClick={(e) => { e.stopPropagation(); onOpenTerminal(c); }}><Icon name="terminal" size={13} /></button>
-                <button className="icon-btn sm" title="Изменить профиль" onClick={(e) => { e.stopPropagation(); onEditConnection(c); }}><Icon name="settings" size={13} /></button>
-              </span>
+          {groupSections(settings.connections, (c, _i, groupColor) => {
+            const favs = c.favorites || [];
+            const connColor = c.color || groupColor || '';
+            const isCollapsed = !!favCollapsed[c.id];
+            return (
+            <div key={c.id} className="side-conn-block">
+              <div
+                className="side-item side-conn-row"
+                draggable
+                onDragStart={(e) => { e.dataTransfer.setData('text/rp-conn', c.id); e.dataTransfer.effectAllowed = 'move'; }}
+                onDragOver={(e) => { if (e.dataTransfer.types.includes('text/rp-conn')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
+                onDrop={(e) => {
+                  const from = e.dataTransfer.getData('text/rp-conn');
+                  if (!from || from === c.id) return;
+                  e.preventDefault();
+                  const ids = settings.connections.map((x) => x.id).filter((id) => id !== from);
+                  const at = ids.indexOf(c.id);
+                  ids.splice(at < 0 ? ids.length : at, 0, from);
+                  onReorderConnections(ids);
+                }}
+                onClick={() => onOpenConnection(c)}
+                data-tip-name={c.name || c.host}
+                data-tip-desc={`${c.user}@${c.host}:${c.port}`}
+                title={`${c.user}@${c.host}:${c.port} — перетащите, чтобы изменить порядок`}
+              >
+                {favs.length > 0 ? (
+                  <button
+                    className="fav-caret"
+                    title={isCollapsed ? 'Показать избранные пути' : 'Скрыть избранные пути'}
+                    onClick={(e) => { e.stopPropagation(); toggleFavGroup(c.id); }}
+                  ><Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={11} /></button>
+                ) : <span className="fav-caret-space" />}
+                <span className="ico" style={(c.color || groupColor) ? { color: c.color || groupColor } : undefined}><Icon name="server" size={15} /></span>
+                <span className="lbl" style={(c.color || groupColor) ? { color: c.color || groupColor } : undefined}>{c.name || c.host}</span>
+                <span className="side-toolbar">
+                  <button className="icon-btn sm" title="Добавить избранный путь" onClick={(e) => { e.stopPropagation(); onAddFavorite(c); }}><Icon name="star" size={12} /></button>
+                  <button className="icon-btn sm" title="Открыть терминал" onClick={(e) => { e.stopPropagation(); onOpenTerminal(c); }}><Icon name="terminal" size={13} /></button>
+                  <button className="icon-btn sm" title="Изменить профиль" onClick={(e) => { e.stopPropagation(); onEditConnection(c); }}><Icon name="settings" size={13} /></button>
+                </span>
+              </div>
+              {favs.length > 0 && !isCollapsed && (
+                <div className="side-fav-list" style={connColor ? { color: connColor, borderColor: `color-mix(in srgb, ${connColor} 26%, transparent)` } : undefined}>
+                  {favs.map((f) => (
+                    <div
+                      key={f.id}
+                      className="side-item side-fav"
+                      onClick={() => onOpenFavoriteFiles(c, f)}
+                      data-tip-name={f.name}
+                      data-tip-desc={`${c.name || c.host}: ${f.path} — файловый менеджер`}
+                      title={f.path}
+                    >
+                      <span className="ico fav-ico"><Icon name="folder-open" size={13} /></span>
+                      <span className="lbl">{f.name}</span>
+                      <span className="side-toolbar">
+                        <button className="icon-btn sm" title="Открыть в файловом менеджере" onClick={(e) => { e.stopPropagation(); onOpenFavoriteFiles(c, f); }}><Icon name="folder-open" size={12} /></button>
+                        <button className="icon-btn sm" title="Открыть терминал в этом каталоге" onClick={(e) => { e.stopPropagation(); onOpenFavoriteTerminal(c, f); }}><Icon name="terminal" size={12} /></button>
+                        <button className="icon-btn sm danger" title="Удалить из избранного подключения" onClick={(e) => { e.stopPropagation(); onRemoveFavorite(c, f); }}><Icon name="x" size={12} /></button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          ))}
+            );
+          })}
           </>}
         </div>
 
         {sessions.length > 0 && (
           <div className="side-section">
             <div className="side-title">
-              <span>Активные SFTP</span><span className="grow" />
+              <span>Активные SFTP</span>
               <span className="cnt">{sessions.length}</span>
-              <button className="icon-btn sm" title={sessionsCollapsed ? 'Развернуть' : 'Свернуть'} onClick={onToggleSessions}>
-                <Icon name={sessionsCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
-              </button>
+              <span className="side-toolbar">
+                <button className="icon-btn sm" title={sessionsCollapsed ? 'Развернуть' : 'Свернуть'} onClick={onToggleSessions}>
+                  <Icon name={sessionsCollapsed ? 'chevron-right' : 'chevron-down'} size={12} />
+                </button>
+              </span>
             </div>
             {!sessionsCollapsed && sessions.map((s) => (
               <div key={s.id} className="side-item" onClick={() => onOpenUri(`sftp://${s.id}/`)} title={s.host}>
                 <span className="ico" style={{ color: 'var(--ok)' }}><Icon name="plug" size={14} /></span>
                 <span className="lbl">{s.label}</span>
-                <span className="side-actions">
+                <span className="side-toolbar">
                   <button className="icon-btn sm" title="Отключиться" onClick={(e) => { e.stopPropagation(); onCloseSession(s.id); }}><Icon name="x" size={12} /></button>
                 </span>
               </div>
@@ -310,11 +372,13 @@ export function Sidebar({
 
         <div className="side-section">
           <div className="side-title">
-            <span>Диски</span><span className="grow" />
-            <button className="icon-btn sm" title={sec('disks') ? 'Развернуть диски' : 'Свернуть диски'} onClick={() => onToggleSection?.('disks')}>
-              <Icon name={sec('disks') ? 'chevron-right' : 'chevron-down'} size={12} />
-            </button>
-            <button className="icon-btn sm" title="Обновить" onClick={onRefreshDrives}><Icon name="refresh" size={12} /></button>
+            <span>Диски</span>
+            <span className="side-toolbar">
+              <button className="icon-btn sm" title={sec('disks') ? 'Развернуть диски' : 'Свернуть диски'} onClick={() => onToggleSection?.('disks')}>
+                <Icon name={sec('disks') ? 'chevron-right' : 'chevron-down'} size={12} />
+              </button>
+              <button className="icon-btn sm" title="Обновить" onClick={onRefreshDrives}><Icon name="refresh" size={12} /></button>
+            </span>
           </div>
           {!sec('disks') && drives.filter((d) => !d.unc).map((d) => {
             const uri = d.path;
@@ -337,11 +401,13 @@ export function Sidebar({
         {allowNetDrive && (
           <div className="side-section">
             <div className="side-title">
-              <span>Сеть</span><span className="grow" />
-              <button className="icon-btn sm" title="Подключить сетевой диск" onClick={onMapDialog}><Icon name="plus" size={13} /></button>
-              <button className="icon-btn sm" title={netOpen ? 'Свернуть' : 'Развернуть'} onClick={() => setNetOpen(!netOpen)}>
-                <Icon name={netOpen ? 'chevron-down' : 'chevron-right'} size={12} />
-              </button>
+              <span>Сеть</span>
+              <span className="side-toolbar">
+                <button className="icon-btn sm" title="Подключить сетевой диск" onClick={onMapDialog}><Icon name="plus" size={13} /></button>
+                <button className="icon-btn sm" title={netOpen ? 'Свернуть' : 'Развернуть'} onClick={() => setNetOpen(!netOpen)}>
+                  <Icon name={netOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+                </button>
+              </span>
             </div>
             {netOpen && netDrives.length === 0 && <div className="side-empty">Нет подключённых сетевых дисков.</div>}
             {netOpen && netDrives.map((d) => (
@@ -349,7 +415,7 @@ export function Sidebar({
                 <span className="ico"><Icon name="network" size={15} /></span>
                 <span className="lbl">{d.unc.split('\\').filter(Boolean).slice(-1)[0] || d.unc}</span>
                 <span className="hint">{d.letter}:</span>
-                <span className="side-actions">
+                <span className="side-toolbar">
                   <button className="icon-btn sm" title="Переподключить (спросит пароль)" onClick={(e) => { e.stopPropagation(); onReconnectDrive(d); }}><Icon name="sync" size={11} /></button>
                   <button className="icon-btn sm" title="Отключить" onClick={(e) => { e.stopPropagation(); onUnmap(d.letter); }}><Icon name="x" size={12} /></button>
                 </span>
@@ -361,11 +427,13 @@ export function Sidebar({
         {syncthing.enabled && (
           <div className="side-section">
             <div className="side-title">
-              <span>Syncthing</span><span className="grow" />
+              <span>Syncthing</span>
               <span className={'dot ' + (st ? 'ok' : syncthing.error ? 'err' : '')} style={{ width: 7, height: 7, borderRadius: 4, background: st ? 'var(--ok)' : syncthing.error ? 'var(--danger)' : 'var(--muted-2)', display: 'inline-block' }} />
-              <button className="icon-btn sm" title={syncOpen ? 'Свернуть' : 'Развернуть'} onClick={() => setSyncOpen(!syncOpen)}>
-                <Icon name={syncOpen ? 'chevron-down' : 'chevron-right'} size={12} />
-              </button>
+              <span className="side-toolbar">
+                <button className="icon-btn sm" title={syncOpen ? 'Свернуть' : 'Развернуть'} onClick={() => setSyncOpen(!syncOpen)}>
+                  <Icon name={syncOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+                </button>
+              </span>
             </div>
             {!st && syncthing.error && <div className="side-empty" style={{ color: 'var(--danger)' }}>{syncthing.error}</div>}
             {!st && !syncthing.error && <div className="side-empty">Подключение к Syncthing…</div>}

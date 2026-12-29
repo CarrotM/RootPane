@@ -228,6 +228,7 @@ export function TerminalDock({
                 fontFamily={settings.terminal.fontFamily}
                 cursorBlink={settings.terminal.cursorBlink}
                 homePath={s.homePath}
+                initialCwd={s.cwd}
                 templates={templates}
                 quickOpen={quickOpen}
                 onToggleQuick={onToggleQuick}

@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Field, HotkeyInput } from './ui';
+import { Modal, Field } from './ui';
 import { Icon } from '../lib/icons';
 import { api, errText } from '../api';
 import { Connection, Entry, Settings } from '../types';
 import { fmtSize } from '../lib/format';
+import { formatSpec } from '../lib/keys';
+import { TemplateEditDialog } from './ExtraDialogs';
 
 /* ---------------------------------- transfer ---------------------------------- */
 export function TransferDialog({
@@ -173,7 +175,7 @@ export function RenameDialog({ current, onConfirm, onClose }: { current: string;
 }
 
 /* ---------------------------------- delete ---------------------------------- */
-export function DeleteDialog({ items, useTrash, onConfirm, onClose }: { items: Entry[]; useTrash: boolean; onConfirm: (trash: boolean) => void; onClose: () => void }) {
+export function DeleteDialog({ items, useTrash, onConfirm, onClose }: { items: Entry[]; useTrash: boolean; onConfirm: (trash: boolean, remember?: boolean) => void; onClose: () => void }) {
   const [trash, setTrash] = useState(useTrash);
   const total = items.reduce((a, b) => a + (b.isDir ? 0 : b.size), 0);
   return (
@@ -185,7 +187,10 @@ export function DeleteDialog({ items, useTrash, onConfirm, onClose }: { items: E
         <>
           <span className="hint">{items.length} объектов · {fmtSize(total)}</span>
           <button className="btn" onClick={onClose}>Отмена</button>
-          <button className="btn danger" onClick={() => onConfirm(trash)}><Icon name="trash" size={14} />Удалить</button>
+          <button className="btn" onClick={() => onConfirm(trash, true)} title="Больше не спрашивать при удалении до конца сессии">
+            <Icon name="check" size={14} />Запомнить действие на эту сессию
+          </button>
+          <button className="btn danger" data-modal-primary onClick={() => onConfirm(trash, false)}><Icon name="trash" size={14} />Удалить</button>
         </>
       }
     >
@@ -420,9 +425,11 @@ export function ConnectionDialog({
   onOpenSftp,
   onOpenTerminal,
   onClose,
-  groups = []
+  groups = [],
+  templateGroups = []
 }: {
   groups?: { id: string; name: string }[];
+  templateGroups?: string[];
   initial?: Connection | null;
   onSave: (c: Connection) => Promise<void>;
   onDelete?: (id: string) => void;
@@ -449,6 +456,7 @@ export function ConnectionDialog({
   const [test, setTest] = useState<{ state: 'idle' | 'busy' | 'ok' | 'err'; text?: string }>({ state: 'idle' });
   const [saving, setSaving] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
+  const [tplEdit, setTplEdit] = useState<any | null>(null);
 
   useEffect(() => {
     api.ssh.keys().then(setKeys).catch(() => {});
@@ -487,7 +495,9 @@ export function ConnectionDialog({
       await api.conn.test(c);
       setTest({ state: 'ok', text: 'Подключение успешно' });
     } catch (e) {
-      setTest({ state: 'err', text: errText(e) });
+      const msg = errText(e);
+      if (/отмен/i.test(msg)) setTest({ state: 'idle', text: 'Проверка отменена' });
+      else setTest({ state: 'err', text: msg });
     }
   };
 
@@ -520,6 +530,9 @@ export function ConnectionDialog({
           <button className="btn" onClick={runTest} disabled={test.state === 'busy'}>
             {test.state === 'busy' ? <div className="spinner" /> : <Icon name="plug" size={14} />}Проверить
           </button>
+          {test.state === 'busy' && typeof (window.api.ssh as any).cancelConnect === 'function' && (
+            <button className="btn" onClick={() => api.ssh.cancelConnect().catch(() => {})}>Отмена</button>
+          )}
           <button className="btn primary" onClick={save} disabled={saving}>{saving ? <div className="spinner" /> : null}<Icon name="save" size={14} />Сохранить</button>
           <button className="btn" onClick={async () => { await save(); onOpenSftp?.(c); }} disabled={!c.host || saving}>
             <Icon name="folder-open" size={14} />SFTP
@@ -594,17 +607,23 @@ export function ConnectionDialog({
         <Field label="Стартовая папка SFTP" hint="например, /var/www/project">
           <input className="input mono" value={c.defaultPath || ''} onChange={(e) => set({ defaultPath: e.target.value })} />
         </Field>
-        <Field label="Цвет профиля">
-          <div className="flex">
-            {['#5b9dff', '#46d39a', '#f2b544', '#ff6b6b', '#c084fc', '#5eead4'].map((col) => (
+        <Field label="Цвет профиля" hint="Пресет или свой цвет">
+          <div className="flex" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+            {['#5b9dff', '#46d39a', '#f2b544', '#ff6b6b', '#c084fc', '#5eead4', '#ff9ac0', '#8a94a6'].map((col) => (
               <button
                 key={col}
+                type="button"
                 onClick={() => set({ color: col })}
                 style={{
                   width: 24, height: 24, borderRadius: 7, background: col, border: c.color === col ? '2px solid var(--text)' : '1px solid var(--border)', cursor: 'pointer'
                 }}
               />
             ))}
+            <label className="conn-color-pick" title="Выбрать свой цвет">
+              <input type="color" value={c.color || '#5b9dff'} onChange={(e) => set({ color: e.target.value })} />
+              <span style={{ background: c.color || '#5b9dff' }} />
+            </label>
+            <input className="input mono" style={{ width: 82 }} value={c.color || '#5b9dff'} maxLength={7} onChange={(e) => { const v = e.target.value; if (/^#?[0-9a-fA-F]{0,6}$/.test(v)) set({ color: v.startsWith('#') ? v : '#' + v }); }} />
           </div>
         </Field>
       </div>
@@ -628,77 +647,41 @@ export function ConnectionDialog({
       <div className="field-hint" style={{ marginBottom: 8 }}>
         Нажмите на шаблон в терминале, чтобы сразу выполнить. Переменная <span className="mono">{'{{path}}'}</span> подставит текущий каталог.
       </div>
-      <div className="tpl-row" style={{ color: 'var(--muted-2)', fontSize: 11 }}>
-        <span style={{ width: 150 }}>Название</span>
-        <span style={{ flex: 1 }}>Команда</span>
-        <span style={{ width: 26 }} />
-      </div>
-      {c.templates.map((t, i) => (
-        <div className="tpl-row" key={t.id || i}>
-          <input
-            className="input"
-            style={{ width: 150, flex: '0 0 150px' }}
-            value={t.name}
-            placeholder="Миграции"
-            onChange={(e) => {
-              const next = [...c.templates];
-              next[i] = { ...t, name: e.target.value };
-              set({ templates: next });
-            }}
-          />
-          <input
-            className="input mono"
-            value={t.command}
-            placeholder="php artisan migrate --force"
-            onChange={(e) => {
-              const next = [...c.templates];
-              next[i] = { ...t, command: e.target.value };
-              set({ templates: next });
-            }}
-          />
-          <input
-            className="input"
-            style={{ width: 100, flex: '0 0 100px' }}
-            value={t.group || ''}
-            placeholder="Группа"
-            onChange={(e) => {
-              const next = [...c.templates];
-              next[i] = { ...t, group: e.target.value };
-              set({ templates: next });
-            }}
-          />
-          <div style={{ width: 104, flex: '0 0 104px' }}>
-            <HotkeyInput
-              value={t.hotkey}
-              onChange={(v) => {
-                const next = [...c.templates];
-                next[i] = { ...t, hotkey: v };
-                set({ templates: next });
-              }}
-            />
+      <div className="list-box" style={{ maxHeight: 190, marginBottom: 8 }}>
+        {(c.templates || []).length === 0 && <div className="lb-item"><span className="sub">Шаблонов пока нет</span></div>}
+        {(c.templates || []).map((t, i) => (
+          <div className="lb-item tpl-list-row" key={t.id || i}>
+            <span className={'tpl-mode ' + ((t.autoSend !== false) ? 'auto' : 'insert')} title={t.autoSend !== false ? 'Автоотправка' : 'Вставка в строку'}>
+              <Icon name={t.autoSend !== false ? 'play' : 'edit'} size={10} />
+            </span>
+            <span className="grow">
+              <b style={{ fontWeight: 550 }}>{t.name || t.command}</b>
+              {t.group && <span className="badge tpl-group-badge">{t.group}</span>}
+              {t.hotkey && <span className="badge" style={{ marginLeft: 5 }}>{formatSpec(t.hotkey)}</span>}
+              <span className="sub" style={{ marginLeft: 8 }}>{t.command}</span>
+            </span>
+            <button className="icon-btn sm" title="Изменить шаблон" onClick={() => setTplEdit({ ...t })}><Icon name="edit" size={12} /></button>
+            <button className="icon-btn sm danger" title="Удалить шаблон" onClick={() => set({ templates: (c.templates || []).filter((_, j) => j !== i) })}><Icon name="x" size={12} /></button>
           </div>
-          <button
-            className={'tpl-mode ' + ((t.autoSend !== false) ? 'auto' : 'insert')}
-            title={t.autoSend !== false ? 'Автоотправка: команда выполнится сразу' : 'Только вставка в строку'}
-            style={{ border: 0, cursor: 'pointer', width: 24, height: 24 }}
-            onClick={() => {
-              const next = [...c.templates];
-              next[i] = { ...t, autoSend: !(t.autoSend !== false) };
-              set({ templates: next });
-            }}
-          >
-            <Icon name={t.autoSend !== false ? 'play' : 'edit'} size={11} />
-          </button>
-          <button className="icon-btn" onClick={() => set({ templates: c.templates.filter((_, j) => j !== i) })}><Icon name="x" size={13} /></button>
-        </div>
-      ))}
-      <button
-        className="btn sm"
-        onClick={() => set({ templates: [...c.templates, { id: 't' + Date.now(), name: '', command: '' }] })}
-        style={{ marginTop: 4 }}
-      >
-        <Icon name="plus" size={12} />Добавить шаблон
+        ))}
+      </div>
+      <button className="btn sm" onClick={() => setTplEdit({ name: '', command: '', autoSend: true, hotkey: '', group: '' })}>
+        <Icon name="plus" size={12} />Добавить шаблон…
       </button>
+      {tplEdit && (
+        <TemplateEditDialog
+          template={tplEdit}
+          groups={templateGroups}
+          onClose={() => setTplEdit(null)}
+          onSave={(t: any) => {
+            const next = [...(c.templates || [])];
+            const idx = next.findIndex((x) => x.id === t.id);
+            if (idx >= 0) next[idx] = t; else next.push({ ...t, id: t.id || 't' + Date.now().toString(36) });
+            set({ templates: next });
+            setTplEdit(null);
+          }}
+        />
+      )}
       <div style={{ marginTop: 10 }}>
         <button className="btn sm ghost" onClick={installKey} title="Скопировать публичный ключ на сервер (нужен пароль)">
           <Icon name="key" size={12} />Установить ключ на сервер

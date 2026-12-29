@@ -6,7 +6,9 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { Icon } from '../lib/icons';
 import { api } from '../api';
-import { applySuggestion, suggest, Suggestion } from '../lib/suggest';
+import { applySuggestion, ghostCompletion, suggest, GhostCompletion, Suggestion } from '../lib/suggest';
+import { loadCmdStats, recordCommand } from '../lib/cmdMemory';
+import { InlineHint, termCursorPoint, useCaretPopup } from './InlineHint';
 import { TemplatesMenu, ScopedTemplate, TemplatesHandle } from './TemplatesMenu';
 import { QuickCommands } from './QuickCommands';
 import { normalizePosix, resolveRemote } from '../lib/uri';
@@ -22,6 +24,7 @@ type Props = {
   fontFamily: string;
   cursorBlink: boolean;
   homePath?: string;
+  initialCwd?: string;
   templates?: ScopedTemplate[];
   onManageTemplates?: () => void;
   quickOpen?: boolean;
@@ -35,29 +38,66 @@ type Props = {
   onReconnect?: () => void;
 };
 
-export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onCwd, onEditTemplate, groupColors = {}, quickWidth, onQuickResize, onClose, onReconnect }: Props) {
+type TabState = { start: number; end: number; items: any[]; idx: number; quote: string; prefix: string };
+
+function findTokenStart(line: string, pos: number): { start: number; quote: string } {
+  // незакрытая кавычка перед курсором (путь с пробелами)
+  let q = ''; let open = -1;
+  for (let i = 0; i < pos; i++) {
+    const c = line[i];
+    if (q) { if (c === q) { q = ''; open = -1; } }
+    else if (c === '"' || c === "'") {
+      if (i === 0 || /\s/.test(line[i - 1]) || line[i - 1] === '=') { q = c; open = i; }
+    }
+  }
+  if (q && open >= 0) return { start: open, quote: q };
+  let st = pos;
+  while (st > 0 && !/\s/.test(line[st - 1])) st--;
+  let quote = '';
+  if (st < pos && (line[st] === '"' || line[st] === "'")) quote = line[st];
+  return { start: st, quote };
+}
+
+const PATH_COMMANDS = /^(?:cd|ls|ll|la|cat|less|more|tail|head|vim|vi|nano|cp|mv|rm|mkdir|rmdir|touch|ln|chmod|chown|find|du|stat|file|scp|rsync|tar|zip|unzip)\b/;
+
+export function SshTerminal({ sessionId, connection, title, theme, fontSize, fontFamily, cursorBlink, homePath, initialCwd, templates: templatesProp, onManageTemplates, quickOpen = false, onToggleQuick, onCwd, onEditTemplate, groupColors = {}, quickWidth, onQuickResize, onClose, onReconnect }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const lineRef = useRef('');
+  const cursorRef = useRef(0);
+  const ghostInfoRef = useRef<GhostCompletion | null>(null);
+  const histIdxRef = useRef(-1);
+  const outputTailRef = useRef('');
+  const sudoMuteUntilRef = useRef(0);
+  const sudoAskOpenRef = useRef(false);
+  const sendRef = useRef<(d: string) => void>(() => {});
   const sugRef = useRef<Suggestion[]>([]);
   const selRef = useRef(0);
   const navRef = useRef(false);
   const tplRef = useRef<TemplatesHandle | null>(null);
-  const cwdRef = useRef(homePath || '~');
+  const cwdRef = useRef(initialCwd || homePath || '~');
   const dirsRef = useRef<string[]>([]);
   const sugTimer = useRef<any>(null);
   const homeRef = useRef(homePath || '');
   const dirCacheRef = useRef<Map<string, { at: number; names: string[] }>>(new Map());
   const dirLoadingRef = useRef<Map<string, Promise<string[]>>>(new Map());
+  const tabRef = useRef<TabState | null>(null);
 
   const [sugg, setSugg] = useState<Suggestion[]>([]);
+  const [ghost, setGhost] = useState('');
+  const [sudoAsk, setSudoAsk] = useState<{ x: number; y: number } | null>(null);
   const [sel, setSel] = useState(0);
-  const [cwd, setCwd] = useState(homePath || '~');
+  const sugPos = useCaretPopup(hostRef, termRef, sugg.length > 0);
+  const [cwd, setCwd] = useState(initialCwd || homePath || '~');
   const [dirs, setDirs] = useState<string[]>([]);
   const [connected, setConnected] = useState(true);
   const histKey = 'fzssh.hist.' + connection.id;
 
+  const readHist = (): string[] => {
+    try { return JSON.parse(localStorage.getItem(histKey) || '[]'); } catch { return []; }
+  };
   const history = useMemo<string[]>(() => {
     try { return JSON.parse(localStorage.getItem(histKey) || '[]'); } catch { return []; }
   }, [histKey]);
@@ -75,6 +115,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       const next = [cmd, ...cur.filter((c: string) => c !== cmd)].slice(0, 300);
       localStorage.setItem(histKey, JSON.stringify(next));
     } catch (_) {}
+    recordCommand(cmd);
   };
 
   const cacheKey = 'fzssh.dirs.' + connection.id;
@@ -121,7 +162,11 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
     p.finally(() => dirLoadingRef.current.delete(dir));
   };
 
-  useEffect(() => { if (homePath) homeRef.current = homePath; setCwd(homePath || '~'); cwdRef.current = homePath || '~'; }, [homePath]);
+  useEffect(() => {
+    if (!homePath) return;
+    homeRef.current = homePath;
+    if (!cwdRef.current || cwdRef.current === '~') { cwdRef.current = homePath; setCwd(homePath); }
+  }, [homePath]);
   useEffect(() => { onCwd?.(cwd); }, [cwd]);
   useEffect(() => { cwdRef.current = cwd; if (cwd) refreshDirs(cwd); }, [cwd]);
   useEffect(() => {
@@ -183,8 +228,26 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
     term.focus();
     termRef.current = term;
     fitRef.current = fit;
+    (window as any).__rpTerms = (window as any).__rpTerms || {};
+    (window as any).__rpTerms[sessionId] = { term, host: hostRef.current };
+    (term as any).__rpState = () => ({ line: lineRef.current, cursor: cursorRef.current, ghost: ghostInfoRef.current?.hint || '' });
 
     const send = (d: string) => { api.ssh.shellWriteFast(sessionId, d); };
+    sendRef.current = send;
+    const pasteClip = () => {
+      const anyApi: any = window.api;
+      const doText = () => api.app.paste().then((t: string) => { if (t) term.paste(t); }).catch(() => {});
+      if (anyApi?.app?.clipboardFiles) {
+        anyApi.app.clipboardFiles().then((files: string[]) => {
+          if (files && files.length) {
+            window.dispatchEvent(new CustomEvent('rp-paste-files', { detail: {
+              files, kind: 'ssh', sessionId, cwd: cwdRef.current, label: cwdRef.current,
+              connection: connectionRef.current, homePath: homeRef.current
+            } }));
+          } else doText();
+        }).catch(doText);
+      } else doText();
+    };
 
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== 'keydown') return true;
@@ -210,26 +273,23 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       const altScreen = term.buffer.active.type === 'alternate';
       // в nano/mc/vim не вмешиваемся в клавиатуру
       if (altScreen) return true;
-      // Tab is path completion, never focus navigation and never a suggestion picker
+      // Tab: дополнение пути на сервере (как в терминале); серую подсказку принимаем для команд/аргументов.
       if (ev.key === 'Tab') {
         if (ev.shiftKey) return true; // Shift+Tab keeps switching panes
         swallow();
-        void completePath();
+        const curLine = lineRef.current;
+        const tail = (curLine.match(/(\S*)$/) || ['', ''])[1] || '';
+        const isPathContext = /[\/~]/.test(tail) || PATH_COMMANDS.test(curLine.trim());
+        if (ghostInfoRef.current && cursorRef.current === curLine.length && !isPathContext) acceptGhost();
+        else { setSugg([]); void completePath(); }
         return false;
       }
       // F1 opens the quick-command palette with search
       if (ev.key === 'F1') {
         swallow();
-        const scr = hostRef.current?.querySelector('.xterm-screen') as HTMLElement | null;
-        const r = (scr || hostRef.current)?.getBoundingClientRect();
-        const t = termRef.current;
-        if (r && t && t.cols && t.rows) {
-          const cw = r.width / t.cols;
-          const ch = r.height / t.rows;
-          const x = r.left + t.buffer.active.cursorX * cw;
-          const y = r.top + (t.buffer.active.cursorY - t.buffer.active.viewportY + 1) * ch;
-          tplRef.current?.openAt(x, y);
-        } else tplRef.current?.open();
+        const pt = termCursorPoint(hostRef.current, term);
+        if (pt) tplRef.current?.openAt(pt.x + pt.w, pt.y + pt.h);
+        else tplRef.current?.open();
         return false;
       }
       if (items.length) {
@@ -253,89 +313,197 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
           return true;
         }
       }
-      if (ev.ctrlKey && (ev.code === 'KeyV' || ev.key.toLowerCase() === 'v')) {
+      // Стрелки вверх/вниз без открытого списка листают локальную историю команд:
+      // строка остаётся синхронизированной, поэтому подсказки не теряют контекст.
+      if (!items.length && ev.key === 'ArrowUp' && !ev.altKey) { swallow(); navHistory(-1); return false; }
+      if (!items.length && ev.key === 'ArrowDown' && !ev.altKey) { swallow(); navHistory(1); return false; }
+      if (ev.key === 'ArrowRight' && !ev.altKey && !ev.ctrlKey) {
         swallow();
-        api.app.paste().then((t: string) => { if (t) term.paste(t); }).catch(() => {});
+        if (ghostInfoRef.current && cursorRef.current === lineRef.current.length) acceptGhost();
+        else if (cursorRef.current < lineRef.current.length) { cursorRef.current++; send('\x1b[C'); refreshGhost(0); }
+        else send('\x1b[C');
         return false;
       }
-      if (ev.ctrlKey && !ev.altKey && ev.key.toLowerCase() === 'c') {
+      if (ev.key === 'ArrowLeft' && !ev.altKey && !ev.ctrlKey) {
+        swallow();
+        if (cursorRef.current > 0) { cursorRef.current--; send('\x1b[D'); refreshGhost(0); }
+        else send('\x1b[D');
+        return false;
+      }
+      if (ev.ctrlKey && (ev.code === 'KeyV' || ev.key.toLowerCase() === 'v')) {
+        swallow();
+        pasteClip();
+        return false;
+      }
+      if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.code === 'KeyC' || ev.key.toLowerCase() === 'c')) {
         const s = term.getSelection();
         if (s) {
+          swallow();
           api.app.copy(s);
           term.clearSelection();
+          term.focus();
           return false;
         }
-        // no selection -> let xterm send ^C (cancel the current line)
+        // нет выделения -> стандартное поведение Ctrl+C: прерываем строку/команду (^C) и очищаем ввод
+        swallow();
+        send('\x03');
+        lineRef.current = ''; cursorRef.current = 0; histIdxRef.current = -1; tabRef.current = null;
+        ghostInfoRef.current = null; setGhost(''); setSugg([]);
+        return false;
       }
       return true;
     });
 
-
-    // замена текущей строки бэкспейсами: работает и там, где нет Ctrl+U
-    const replaceLine = (next: string) => {
-      const cur = lineRef.current;
-      send(''.repeat(cur.length) + next);
+    // замена текущей строки: Ctrl+U (до начала) + Ctrl+K (до конца) — работает и при курсоре в середине
+    const replaceRemoteLine = (next: string) => {
+      send('\x15\x0b' + next);
       lineRef.current = next;
+      cursorRef.current = next.length;
+    };
+    const replaceLine = (next: string) => replaceRemoteLine(next);
+
+    const refreshGhost = (delay = 35) => {
+      if (sugTimer.current) clearTimeout(sugTimer.current);
+      const applyGhost = () => {
+        if (term.buffer.active && term.buffer.active.type === 'alternate') {
+          ghostInfoRef.current = null; setGhost(''); return;
+        }
+        const lineNow = lineRef.current;
+        const cur = cursorRef.current;
+        if (cur !== lineNow.length || lineNow.length < 1 || lineNow.length > 300) {
+          ghostInfoRef.current = null; setGhost(''); return;
+        }
+        const g = ghostCompletion(lineNow, cur, {
+          history: readHist(),
+          templates: templatesRef.current,
+          dirs: dirsRef.current,
+          stats: loadCmdStats()
+        });
+        ghostInfoRef.current = g;
+        const nextHint = g?.hint || '';
+        setGhost((prev) => (prev === nextHint ? prev : nextHint));
+      };
+      if (delay <= 0) applyGhost();
+      else sugTimer.current = setTimeout(applyGhost, delay);
+    };
+
+    const acceptGhost = () => {
+      const g = ghostInfoRef.current;
+      if (!g) return;
+      replaceRemoteLine(g.next);
+      ghostInfoRef.current = null;
+      setGhost('');
+      setSugg([]);
+      if (termRef.current) termRef.current.focus();
+    };
+
+    const navHistory = (dir: -1 | 1) => {
+      const h = readHist();
+      if (!h.length) return;
+      const prev = histIdxRef.current;
+      const nextIdx = dir < 0 ? Math.min(h.length - 1, prev + 1) : Math.max(-1, prev - 1);
+      histIdxRef.current = nextIdx;
+      replaceRemoteLine(nextIdx === -1 ? '' : h[nextIdx]);
+      setSugg([]);
+      refreshGhost(0);
+    };
+
+    const formatCompletion = (it: any, quote: string, cycling: boolean): string => {
+      const rawPath = String(it.path || '');
+      const isDir = !!it.isDir;
+      const needsQuotes = !!quote || /[\s()\[\]{}&;]/.test(rawPath);
+      if (needsQuotes) {
+        const q = quote || '"';
+        if (q === "'") {
+          const esc = rawPath.replace(/'/g, "'\\''");
+          return "'" + esc + (isDir ? (rawPath.endsWith('/') ? '' : '/') : "'" + (cycling ? '' : ' '));
+        }
+        if (isDir) return q + rawPath + (rawPath.endsWith('/') ? '' : '/');
+        return q + rawPath + q + (cycling ? '' : ' ');
+      }
+      return rawPath + (isDir ? '/' : (cycling ? '' : ' '));
     };
 
     const completePath = async (): Promise<boolean> => {
       const line = lineRef.current;
-      const m = line.match(/(\S*)$/);
-      const token = m ? m[1] : '';
-      const empty = token.length === 0;
-      if (empty && !/\s$/.test(line)) return false;
+      const cur = cursorRef.current;
+      const tk = findTokenStart(line, cur);
+      const rawToken = line.slice(tk.start, cur);
+      const prefix = rawToken.replace(/^["']/, '').replace(/["']$/, '');
+      const afterSpace = cur > 0 && /\s/.test(line[cur - 1]);
+      if (!prefix && !afterSpace) return false;
+      const before = line.slice(0, tk.start).trim();
+      const cmd = line.trim().split(/\s+/)[0] || '';
+      const pathLike = /[\/~]/.test(prefix) || prefix.startsWith('.');
+      // имя команды дополняем подсказками/шеллом, а не файлами из каталога
+      if (!before && !pathLike) return false;
+      if (before && !pathLike && !PATH_COMMANDS.test(cmd)) return false;
+
+      // повторное нажатие Tab — перебираем кандидатов
+      const tab = tabRef.current;
+      if (tab && tab.items.length && cur === tab.end) {
+        const idx = (tab.idx + 1) % tab.items.length;
+        const it = tab.items[idx];
+        const text = formatCompletion(it, tab.quote, true);
+        const next = line.slice(0, tab.start) + text + line.slice(tab.end);
+        replaceRemoteLine(next);
+        const end = tab.start + text.length;
+        cursorRef.current = end;
+        tabRef.current = { ...tab, idx, end };
+        ghostInfoRef.current = null; setGhost('');
+        setSugg(tab.items.map((x: any) => ({ text: String(x.path || '') + (x.isDir ? '/' : ''), hint: x.isDir ? 'каталог' : 'файл', type: 'path' as const })));
+        selRef.current = idx; setSel(idx); navRef.current = false;
+        return true;
+      }
+
       try {
-        const cut0 = token.lastIndexOf('/');
-        const dirPart0 = cut0 >= 0 ? token.slice(0, cut0 + 1) : '';
-        const base0 = (cut0 >= 0 ? token.slice(cut0 + 1) : token).toLowerCase();
-        const targetDir = dirAbs(cwdRef.current, dirPart0);
-        const cachedDir = targetDir ? dirCacheRef.current.get(targetDir) : undefined;
-        const srcNames = cachedDir ? cachedDir.names : (cut0 < 0 ? dirsRef.current : []);
-        // локальный кэш каталога — без сетевого запроса
-        let items: any[] = srcNames
-          .filter((d) => d.toLowerCase().startsWith(base0))
-          .map((d) => ({ name: d.replace(/\/$/, ''), path: dirPart0 + d, isDir: d.endsWith('/') }));
-        if (!items.length) {
-          try {
-            items = await api.ssh.complete({ sessionId, connection, cwd: cwdRef.current, prefix: token });
-          } catch (_) { items = []; }
-          if (!items.length && srcNames.length) {
-            items = srcNames
-              .filter((d) => d.toLowerCase().startsWith(base0))
-              .map((d) => ({ name: d.replace(/\/$/, ''), path: dirPart0 + d, isDir: d.endsWith('/') }));
-          }
+        let callPrefix = prefix;
+        const useTilde = prefix === '~' || prefix.startsWith('~/');
+        const home = homeRef.current;
+        if (useTilde && home) callPrefix = home + prefix.slice(1);
+        let items: any[] = await api.ssh.complete({ sessionId, connection: connectionRef.current, cwd: cwdRef.current, prefix: callPrefix });
+        if (!Array.isArray(items)) items = [];
+        if (useTilde && home) {
+          items = items.map((it: any) => {
+            const p = String(it.path || '');
+            const mapped = p === home ? '~' : (p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
+            return { ...it, path: mapped };
+          });
         }
-        if (!items.length) return false;
-        if (empty) {
-          setSugg(items.map((it) => ({ text: it.path + (it.isDir ? '/' : ''), hint: it.isDir ? 'каталог' : 'файл', type: 'file' as any })));
-          setSel(0);
-          navRef.current = true;
+        if (!items.length) { tabRef.current = null; setSugg([]); return false; }
+        const suggestItems = items.map((it: any) => ({ text: String(it.path || '') + (it.isDir ? '/' : ''), hint: it.isDir ? 'каталог' : 'файл', type: 'path' as const }));
+        if (!prefix) {
+          tabRef.current = { start: tk.start, end: cur, items, idx: -1, quote: tk.quote, prefix };
+          ghostInfoRef.current = null; setGhost('');
+          setSugg(suggestItems); selRef.current = 0; setSel(0); navRef.current = false;
           return true;
         }
         if (items.length === 1) {
-          const it = items[0];
-          const next = line.slice(0, line.length - token.length) + it.path + (it.isDir ? '/' : ' ');
-          send('\x15' + next);
-          lineRef.current = next;
+          const text = formatCompletion(items[0], tk.quote, false);
+          const next = line.slice(0, tk.start) + text + line.slice(cur);
+          replaceRemoteLine(next);
+          tabRef.current = null;
+          ghostInfoRef.current = null; setGhost('');
           closeSug();
+          refreshGhost(0);
           return true;
         }
-
-        // bash-like: insert the longest common prefix and keep the list open
-        const paths = items.map((it) => it.path + (it.isDir ? '/' : ''));
+        // несколько совпадений: вставляем общий префикс и открываем список (Tab циклит кандидатов)
+        const paths = items.map((it: any) => String(it.path || ''));
         let cp = paths[0] || '';
         for (const p of paths) { let i = 0; while (i < cp.length && i < p.length && cp[i] === p[i]) i++; cp = cp.slice(0, i); }
-        if (cp.length > token.length) {
-          const newLine = line.slice(0, line.length - token.length) + cp;
-          send('\u0015' + newLine);
-          lineRef.current = newLine;
+        const effQuote = tk.quote || (/[\s()\[\]{}&;]/.test(cp) ? '"' : '');
+        if (cp.length > prefix.length) {
+          const next = line.slice(0, tk.start) + effQuote + cp + line.slice(cur);
+          replaceRemoteLine(next);
         }
-        setSugg(items.map((it) => ({ text: it.path + (it.isDir ? '/' : ''), hint: it.isDir ? 'каталог' : 'файл', type: 'file' as any })));
-        setSel(0);
-        navRef.current = true;
+        const end = cursorRef.current;
+        tabRef.current = { start: tk.start, end, items, idx: -1, quote: effQuote, prefix };
+        ghostInfoRef.current = null; setGhost('');
+        setSugg(suggestItems); selRef.current = 0; setSel(0); navRef.current = false;
         return true;
-
       } catch (_) {
+        tabRef.current = null;
         return false;
       }
     };
@@ -343,75 +511,139 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
     const openSug = () => {
       const line = lineRef.current;
       const items = suggest(line, {
-        history: (() => { try { return JSON.parse(localStorage.getItem(histKey) || '[]'); } catch { return []; } })(),
-        templates: [],
-        dirs
+        history: readHist(),
+        templates: templatesRef.current,
+        dirs: dirsRef.current,
+        stats: loadCmdStats()
       });
       if (!items.length) return;
       setSugg(items); selRef.current = 0; setSel(0);
     };
-    const closeSug = () => { setSugg([]); };
+    const closeSug = () => { setSugg([]); navRef.current = false; };
     const accept = (item?: Suggestion) => {
       if (!item) { closeSug(); return; }
       const line = lineRef.current;
       const endsWithSpace = /\s$/.test(line);
       const next = applySuggestion(line, item.text, endsWithSpace);
-      send('\x15' + next);
-      lineRef.current = next;
+      replaceRemoteLine(next);
       closeSug();
+      refreshGhost(0);
     };
     (term as any).__openSug = openSug;
     (term as any).__closeSug = closeSug;
+    (term as any).__ghost = () => ghostInfoRef.current;
+    (term as any).__acceptGhost = acceptGhost;
+    (term as any).__acceptItem = accept;
 
     term.onData((data) => {
       send(data);
+      tabRef.current = null;
       const line = lineRef.current;
+      let cur = cursorRef.current;
       if (data === '\r' || data === '\n') {
         pushHist(line);
         const m = line.trim().match(/^cd(?:\s+(.+))?$/);
         if (m) setCwd((c) => resolveRemote(c === '~' ? (homeRef.current || '/') : c, m[1] || '~', homeRef.current || homePath));
-        lineRef.current = '';
-        setSugg([]);
+        lineRef.current = ''; cursorRef.current = 0; histIdxRef.current = -1;
+        ghostInfoRef.current = null; setGhost(''); setSugg([]);
+        outputTailRef.current = '';
+        setSudoAsk(null);
         return;
       }
-      if (data === '\x7f') { lineRef.current = line.slice(0, -1); }
-      else if (data === '\x03' || data === '\x15') { lineRef.current = ''; setSugg([]); return; }
+      if (data === '\x7f' || data === '\b') {
+        if (cur > 0) { lineRef.current = line.slice(0, cur - 1) + line.slice(cur); cursorRef.current = cur - 1; }
+        histIdxRef.current = -1;
+      } else if (data === '\x03') {
+        lineRef.current = ''; cursorRef.current = 0; histIdxRef.current = -1;
+        ghostInfoRef.current = null; setGhost(''); setSugg([]); setSudoAsk(null);
+        return;
+      } else if (data === '\x15') { // Ctrl+U — удалить до курсора
+        lineRef.current = line.slice(cur); cursorRef.current = 0; histIdxRef.current = -1;
+      } else if (data === '\x0b') { // Ctrl+K — удалить после курсора
+        lineRef.current = line.slice(0, cur); histIdxRef.current = -1;
+      } else if (data === '\x17') { // Ctrl+W — удалить слово слева
+        let i = cur;
+        while (i > 0 && /\s/.test(line[i - 1])) i--;
+        while (i > 0 && !/\s/.test(line[i - 1])) i--;
+        lineRef.current = line.slice(0, i) + line.slice(cur); cursorRef.current = i; histIdxRef.current = -1;
+      } else if (data === '\x01') { cursorRef.current = 0; }
+      else if (data === '\x05') { cursorRef.current = line.length; }
       else if (data === '\t') { return; }
+      else if (data === '\x1b[3~') { // Delete
+        if (cur < line.length) lineRef.current = line.slice(0, cur) + line.slice(cur + 1);
+        histIdxRef.current = -1;
+      } else if (data === '\x1b[D') { if (cur > 0) cursorRef.current = cur - 1; }
+      else if (data === '\x1b[C') { if (cur < line.length) cursorRef.current = cur + 1; }
+      else if (data === '\x1b[H' || data === '\x1bOH' || data === '\x1b[1~') { cursorRef.current = 0; }
+      else if (data === '\x1b[F' || data === '\x1bOF' || data === '\x1b[4~') { cursorRef.current = line.length; }
       else if (data.startsWith('\x1b')) { return; }
-      else if (!/[\x00-\x1f]/.test(data)) lineRef.current = line + data;
-      if (sugTimer.current) clearTimeout(sugTimer.current);
-      if (!term.buffer.active || term.buffer.active.type !== 'alternate') {
-        if (lineRef.current.length >= 1 && lineRef.current.length <= 200) {
-          const line = lineRef.current;
-          if (sugTimer.current) clearTimeout(sugTimer.current);
-          sugTimer.current = setTimeout(() => {
-            if (lineRef.current !== line) return;
-            const items = suggest(line, { history, templates: templatesRef.current, dirs: dirsRef.current });
-            setSugg((prev) => {
-              if (prev.length === items.length && prev.every((x, i) => x.text === items[i].text && x.type === items[i].type)) return prev;
-              return items;
-            });
-            if (items.length) { selRef.current = 0; setSel(0); } else closeSug();
-          }, 60);
-        } else closeSug();
+      else if (!/[\x00-\x1f]/.test(data)) {
+        if (/[\r\n]/.test(data)) {
+          const seg = data.split(/\r?\n/);
+          lineRef.current = seg[seg.length - 1];
+          cursorRef.current = lineRef.current.length;
+        } else {
+          lineRef.current = line.slice(0, cur) + data + line.slice(cur);
+          cursorRef.current = cur + data.length;
+        }
+        histIdxRef.current = -1;
+      } else {
+        return;
       }
+      refreshGhost(35);
     });
 
     const onAction = (ev: any) => {
       const d = ev && ev.detail;
       if (!d || d.id !== sessionId) return;
       if (d.action === 'copy') { const sel = term.getSelection(); if (sel) api.app.copy(sel); term.focus(); }
-      else if (d.action === 'paste') { api.app.paste().then((t: string) => { if (t) term.paste(t); term.focus(); }).catch(() => {}); }
+      else if (d.action === 'paste') { pasteClip(); term.focus(); }
       else if (d.action === 'selectAll') { term.selectAll(); term.focus(); }
       else if (d.action === 'clear') { send('\x0c'); term.focus(); }
       else if (d.action === 'root') { send('sudo su -\r'); term.focus(); }
     };
     window.addEventListener('rp-term-action', onAction as any);
 
+    const stripAnsi = (s: string) => s
+      .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
+      .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
+      .replace(/\x1b[()][A-Za-z0-9]/g, '')
+      .replace(/\r/g, '').replace(/\x07/g, '');
+    const sudoPromptRe = /(?:\[sudo\][^\n]{0,160}:|password\s+for\s+[^\n:]{1,100}:|пароль\s+для\s+[^\n:]{1,100}:|(?:^|\n)\s*пароль[^\n:]{0,80}:)\s*$/i;
+    const detectSudoPrompt = () => {
+      if (sudoAskOpenRef.current || Date.now() <= sudoMuteUntilRef.current) return;
+      const pw = connectionRef.current?.sudoPassword || connectionRef.current?.password;
+      if (!pw) return;
+      let tail = stripAnsi(outputTailRef.current).slice(-500);
+      // Последние строки экрана xterm точнее, чем сырой поток: ANSI-перерисовка и перенос строки не мешают.
+      try {
+        const b = term.buffer.active;
+        if (b && b.type !== 'alternate') {
+          const end = b.baseY + b.cursorY;
+          const lines: string[] = [];
+          for (let i = Math.max(0, end - 3); i <= end; i++) {
+            const ln = b.getLine(i);
+            if (ln) lines.push(ln.translateToString(true));
+          }
+          tail = stripAnsi(tail + '\n' + lines.join('\n'));
+        }
+      } catch (_) {}
+      // Сырой поток точнее буфера xterm: буфер может ещё показывать старый приглашающий текст,
+      // когда ответ на пароль уже пришёл и приглашение sudo фактически закрыто.
+      const rawTail = stripAnsi(outputTailRef.current).replace(/\x07/g, '').slice(-800).replace(/\s+$/, '');
+      const matched = sudoPromptRe.test(rawTail) ? rawTail : '';
+      if (!matched) return;
+      if (!/\[sudo\]|sudo|password\s+for|пароль\s+для/i.test(matched)) return;
+      const pt = termCursorPoint(hostRef.current, term);      sudoAskOpenRef.current = true;
+      setSudoAsk({ x: pt ? pt.x : window.innerWidth / 2, y: pt ? pt.y : window.innerHeight / 2 });
+    };
     const offData = api.events.termData((p: any) => {
       if (p.id === sessionId) {
         term.write(p.data);
         if (term.buffer.active && term.buffer.active.type === 'alternate' && sugRef.current.length) { setSugg([]); }
+        const raw = String(p.data || '');
+        outputTailRef.current = (outputTailRef.current + raw).slice(-2000);
+        detectSudoPrompt();
       }
     });
     const offClosed = api.events.termClosed((p: any) => {
@@ -437,6 +669,7 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
       offClosed();
       term.dispose();
       termRef.current = null;
+      if ((window as any).__rpTerms) delete (window as any).__rpTerms[sessionId];
       api.ssh.shellClose(sessionId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -464,9 +697,45 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
   const insertTemplate = (cmd: string) => {
     const text = subst(cmd);
     api.ssh.shellWrite(sessionId, text);
-    lineRef.current += text;
+    lineRef.current = lineRef.current.slice(0, cursorRef.current) + text + lineRef.current.slice(cursorRef.current);
+    cursorRef.current += text.length;
     if (termRef.current) termRef.current.focus();
   };
+
+  const confirmSudoInsert = () => {
+    const pw = connectionRef.current?.sudoPassword || connectionRef.current?.password;
+    if (!pw) return;
+    sendRef.current(pw + '\r');
+    sudoAskOpenRef.current = false;
+    setSudoAsk(null);
+    outputTailRef.current = '';
+    lineRef.current = ''; cursorRef.current = 0;
+    ghostInfoRef.current = null; setGhost('');
+    setTimeout(() => termRef.current?.focus(), 30);
+  };
+  const cancelSudoInsert = () => {
+    sudoAskOpenRef.current = false;
+    sudoMuteUntilRef.current = Date.now() + 2500;
+    outputTailRef.current = '';
+    setSudoAsk(null);
+    setTimeout(() => termRef.current?.focus(), 30);
+  };
+
+  useEffect(() => {
+    if (!sudoAsk) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.key === 'Enter') {
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        confirmSudoInsert();
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+        cancelSudoInsert();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [sudoAsk]);
 
   return (
     <div className="term-wrap">
@@ -485,21 +754,37 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
           onPick={(t, send) => (send ? runTemplate(t.command) : insertTemplate(t.command))}
           onCloseFocus={() => termRef.current?.focus()}
         />
-        <button className={'icon-btn sm' + (quickOpen ? ' active' : '')} title={quickOpen ? 'Скрыть быстрые команды' : 'Быстрые команды'} onClick={() => onToggleQuick?.()}>
+        <button data-hotkey="term.quick" className={'icon-btn sm' + (quickOpen ? ' active' : '')} title={quickOpen ? 'Скрыть быстрые команды' : 'Быстрые команды'} onClick={() => onToggleQuick?.()}>
           <Icon name="sparkles" size={13} />
         </button>
-        <button className="tpl-chip" title="Подсказки по Tab" onClick={() => { const t = termRef.current as any; t?.__openSug?.(); }}>
+        <button data-hotkey="term.suggest" className="tpl-chip" title="Подсказки по Tab" onClick={() => { const t = termRef.current as any; t?.__openSug?.(); }}>
           <Icon name="info" size={11} />Tab
         </button>
       </div>
-      <div className="term-main">
+      <div className="term-main" ref={mainRef}>
         {!connected && (
         <div className="term-reconnect">
-          <span>Соединение потеряно</span>
-          <button className="btn sm primary" onClick={() => onReconnect?.()}>Переподключиться</button>
+          <span className="tr-ico"><Icon name="warning" size={15} /></span>
+          <span className="tr-text"><b>Соединение потеряно</b><small>Сессия закрыта сервером или сеть недоступна</small></span>
+          <button data-hotkey="term.reconnect" className="tr-btn" onClick={() => onReconnect?.()}><Icon name="refresh" size={13} />Переподключиться</button>
         </div>
       )}
       <div className="term-xterm" ref={hostRef} onClick={() => termRef.current?.focus()} />
+      <InlineHint hostRef={hostRef} baseRef={mainRef} termRef={termRef as any} text={ghost} theme={theme} fontSize={fontSize} fontFamily={fontFamily} />
+      {sudoAsk && (
+        <div
+          className="sudo-ask"
+          style={{ left: Math.max(8, Math.min(window.innerWidth - 300, sudoAsk.x - 8)), top: Math.max(8, Math.min(window.innerHeight - 110, sudoAsk.y + 18)) }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="sa-head"><span className="sa-ico"><Icon name="shieldkey" size={13} /></span><span>Вставить пароль sudo?</span></div>
+          <div className="sa-sub">Пароль сохранён в профиле подключения</div>
+          <div className="sa-actions">
+            <button data-hotkey="sudo.cancel" className="btn sm" onClick={cancelSudoInsert}>Отмена</button>
+            <button data-hotkey="sudo.confirm" className="btn sm primary" onClick={confirmSudoInsert}><Icon name="check" size={12} />Вставить</button>
+          </div>
+        </div>
+      )}
         <QuickCommands
           templates={templates}
           open={!!quickOpen}
@@ -513,10 +798,10 @@ export function SshTerminal({ sessionId, connection, title, theme, fontSize, fon
           onResize={onQuickResize}
         />
       </div>
-      {sugg.length > 0 && (
-        <div className="sugg-pop">
+      {sugg.length > 0 && sugPos && (
+        <div className="sugg-pop" style={{ left: sugPos.left, width: sugPos.width, maxHeight: sugPos.maxHeight, ...(sugPos.top != null ? { top: sugPos.top, bottom: 'auto' } : { bottom: sugPos.bottom, top: 'auto' }) }}>
           {sugg.map((s, i) => (
-            <div key={s.text + i} className={'sugg-item' + (i === sel ? ' sel' : '')} onMouseEnter={() => setSel(i)} onMouseDown={(e) => { e.preventDefault(); }}>
+            <div key={s.text + i} className={'sugg-item' + (i === sel ? ' sel' : '')} onMouseEnter={() => setSel(i)} onMouseDown={(e) => { e.preventDefault(); (termRef.current as any)?.__acceptItem?.(s); }}>
               <span className="si">
                 <Icon name={s.type === 'tpl' ? 'sparkles' : s.type === 'hist' ? 'clock' : s.type === 'path' ? 'folder' : s.type === 'cmd' ? 'terminal' : 'chevron-right'} size={12} />
               </span>
